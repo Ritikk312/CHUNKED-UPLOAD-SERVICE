@@ -583,25 +583,37 @@
       } catch (error) { this.toast(error.message, 'error'); }
     },
     async renderPreview(item, url) {
+      this.previewController?.abort();
+      if (this.previewObjectUrl) URL.revokeObjectURL(this.previewObjectUrl);
+      this.previewObjectUrl = null;
+      const controller = new AbortController();
+      this.previewController = controller;
       const host = byId('share-preview'); host.replaceChildren();
       const parsed = validSameOriginUrl(url);
-      if (!parsed || parsed.hash) return;
-      parsed.searchParams.set('inline', '1');
+      if (!parsed || parsed.hash || !item?.file) return;
+      // Preview the sender's local file. Fetching a capability link here would
+      // consume one of its permitted downloads before a recipient opens it.
+      const localUrl = () => {
+        this.previewObjectUrl = URL.createObjectURL(item.file);
+        return this.previewObjectUrl;
+      };
       const mime = item.file.type || '';
       if (['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif'].includes(mime)) {
-        const image = document.createElement('img'); image.alt = 'Preview of ' + item.file.name; image.loading = 'lazy'; image.src = parsed.href; host.appendChild(image);
+        const image = document.createElement('img'); image.alt = 'Preview of ' + item.file.name; image.loading = 'lazy'; image.src = localUrl(); host.appendChild(image);
       } else if (mime.startsWith('video/')) {
-        const video = document.createElement('video'); video.controls = true; video.preload = 'metadata'; video.src = parsed.href; host.appendChild(video);
+        const video = document.createElement('video'); video.controls = true; video.preload = 'metadata'; video.src = localUrl(); host.appendChild(video);
       } else if (mime.startsWith('audio/')) {
-        const audio = document.createElement('audio'); audio.controls = true; audio.preload = 'metadata'; audio.src = parsed.href; host.appendChild(audio);
+        const audio = document.createElement('audio'); audio.controls = true; audio.preload = 'metadata'; audio.src = localUrl(); host.appendChild(audio);
       } else if (mime === 'application/pdf') {
-        const frame = document.createElement('iframe'); frame.title = 'PDF preview'; frame.setAttribute('sandbox', ''); frame.src = parsed.href; host.appendChild(frame);
+        const frame = document.createElement('iframe'); frame.title = 'PDF preview'; frame.setAttribute('sandbox', ''); frame.src = localUrl(); host.appendChild(frame);
       } else if (mime.startsWith('text/') || /\.(txt|md|csv|json|log|py|js|css)$/i.test(item.file.name)) {
         try {
-          const response = await fetch(parsed.href);
-          if (!response.ok) return;
-          const content = await response.text();
-          const pre = document.createElement('pre'); pre.textContent = content.slice(0, 20000); host.appendChild(pre);
+          const limit = 20000;
+          const content = await item.file.slice(0, limit).text();
+          if (controller.signal.aborted) return;
+          const pre = document.createElement('pre');
+          pre.textContent = content + (item.file.size > limit ? '\n… preview limited to 20 KB' : '');
+          host.appendChild(pre);
         } catch (_) {}
       }
     },

@@ -97,7 +97,7 @@ Chaos fault injection applies to Flask proxy PUT requests. Direct S3 PUTs bypass
     pnpm exec playwright install chromium
     pnpm test:e2e
 
-Python tests cover parallel out-of-order writes, checksum corruption and retry, per-session chaos isolation, capability auth, share limits, cleanup, and S3 multipart behavior with a fake object store. Browser tests cover the upload and sharing flow, encrypted decryption, theme, command palette, and desktop/mobile rendering. The GitHub Actions workflow runs both suites and uploads browser screenshots.
+Python tests cover parallel out-of-order writes, checksum corruption and retry, per-session chaos isolation, capability auth, share limits, cleanup, and S3 multipart behavior with a fake object store. Browser tests cover the upload and sharing flow, encrypted decryption, pause and resume, limited-share previews, theme, command palette, and desktop/mobile rendering. The GitHub Actions workflow in .github/workflows/ci.yml runs both suites and uploads browser artifacts.
 
 A real S3/R2 smoke test requires configured bucket credentials. The fake-object-store tests verify API logic and concurrency behavior, but cannot prove a provider's CORS or multipart settings.
 

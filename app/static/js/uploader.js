@@ -145,7 +145,7 @@ class ChunkUploader {
     });
   }
 
-  _beginHash(signal) {
+  _beginHash(signal, persistHash = true) {
     this.setState('hashing', { percent: 0 });
     const hash = this.encryption.enabled
       ? HashUtil.computeEncryptedFileSha256(this.file, this.plainChunkSize, this.encryption.keyBytes, this.encryption.ivPrefix,
@@ -156,7 +156,7 @@ class ChunkUploader {
     this.hashPromise = hash.then(hash => {
       if (signal.aborted) return hash;
       this.fileSha256 = hash;
-      if (!this.isCancelled) this._persist({ fileSha256: hash });
+      if (persistHash && !this.isCancelled) this._persist({ fileSha256: hash });
       return hash;
     }).catch(error => {
       if (!signal.aborted) this.hashError = error;
@@ -205,7 +205,15 @@ class ChunkUploader {
       !['complete', 'cancelled', 'checksum_failed'].includes(previous.status) &&
       (!this.options.encrypt || !!previous.encryption?.enabled)
       ? previous : null;
+    const priorEncryptedHash = stored?.encryption?.enabled ? stored.fileSha256 : null;
     try {
+      if (existingUploadId && (this.options.encrypt || stored?.encryption?.enabled) &&
+          (!stored?.encryption?.enabled || existingUploadId !== stored.uploadId)) {
+        throw new Error('Cannot resume encrypted upload without its saved key and checksum. Cancel this transfer and start a new one.');
+      }
+      if (stored?.encryption?.enabled && !/^[0-9a-f]{64}$/i.test(priorEncryptedHash || '')) {
+        throw new Error('Cannot safely resume encrypted upload without its original checksum. Cancel this transfer and start a new one.');
+      }
       this.storageMode = await this._detectStorageMode(signal);
       this.chunkSize = this._chooseChunkSize(this.storageMode, stored?.uploadId ? stored : null);
       const encrypt = !!this.options.encrypt || !!stored?.encryption?.enabled;
@@ -230,11 +238,16 @@ class ChunkUploader {
       if (this.storageMode === 's3' && this.totalChunks > 10000) throw new Error('File needs more than 10,000 object storage parts.');
       this.chunkStates = new Array(this.totalChunks).fill('waiting');
       this.emit('chunkUpdate', { states: this.chunkStates, received: 0 });
-      this._beginHash(signal);
-      const fastStart = !!this.options.fastStart;
+      // An encrypted resume must prove the reattached bytes match before
+      // reusing its key and nonce prefix for any new chunk.
+      this._beginHash(signal, !stored?.encryption?.enabled);
+      const fastStart = !!this.options.fastStart && !this.encryption.enabled;
       if (!fastStart) {
         await this.hashPromise;
         if (this.hashError) throw this.hashError;
+        if (priorEncryptedHash && this.fileSha256 !== priorEncryptedHash) {
+          throw new Error('Reattached file differs from the encrypted upload. Choose the original file or cancel and start a new transfer.');
+        }
       }
       const resumeId = existingUploadId || stored?.uploadId;
       if (resumeId) {
@@ -258,6 +271,9 @@ class ChunkUploader {
           }
         } catch (error) {
           if (error.status !== 404) throw error;
+          if (stored?.encryption?.enabled) {
+            throw new Error('Previous encrypted session no longer exists. Cancel this transfer and start a new one.');
+          }
           this.uploadId = null;
           this.uploadToken = null;
         }
@@ -330,6 +346,7 @@ class ChunkUploader {
       for (let attempt = 0; ; attempt++) {
         if (signal.aborted) return;
         const success = await this.sendChunk(index, signal, attempt);
+        if (signal.aborted || generation !== this._generation) return;
         if (success) break;
         const maxRetries = Math.max(0, this.options.maxRetries ?? 8);
         if (attempt >= maxRetries) throw new Error(`Chunk ${index + 1} failed after ${maxRetries + 1} attempts.`);
@@ -536,7 +553,8 @@ class ChunkUploader {
       const share = new URL(`/share/${encodeURIComponent(this.uploadId)}`, base);
       share.searchParams.set('token', shareToken);
       share.hash = new URLSearchParams({
-        v: '1', k: encodeBase64Url(this.encryption.keyBytes),
+        v: '2', k: encodeBase64Url(this.encryption.keyBytes),
+        iv: encodeBase64Url(this.encryption.ivPrefix),
         cs: String(this.plainChunkSize), size: String(this.file.size), name: this.file.name
       }).toString();
       downloadUrl = share.href;

@@ -33,11 +33,13 @@
   const fileName = (fragment.get('name') || 'decrypted-file').split(/[\\/]/).pop() || 'decrypted-file';
   const total = Math.ceil(plainSize / plainChunkSize);
   let rawKey;
+  let ivPrefix;
 
   try { rawKey = decodeBase64Url(fragment.get('k') || ''); } catch (_) { rawKey = new Uint8Array(); }
+  try { ivPrefix = decodeBase64Url(fragment.get('iv') || ''); } catch (_) { ivPrefix = new Uint8Array(); }
 
-  if (fragment.get('v') !== '1' || !token || !/^u_[0-9a-f]+$/i.test(uploadId) ||
-      rawKey.length !== 32 || !Number.isSafeInteger(plainSize) || plainSize <= 0 ||
+  if (fragment.get('v') !== '2' || !token || !/^u_[0-9a-f]+$/i.test(uploadId) ||
+      rawKey.length !== 32 || ivPrefix.length !== 8 || !Number.isSafeInteger(plainSize) || plainSize <= 0 ||
       !Number.isSafeInteger(plainChunkSize) || plainChunkSize <= 0 || total > 10000) {
     show('This link is missing a valid decryption key or file details. Ask the sender for the complete link.', true);
     return;
@@ -137,6 +139,12 @@
           const encryptedLength = plainLength + 28;
           if (queued < encryptedLength) break;
           const part = take(encryptedLength);
+          const expectedIv = new Uint8Array(12);
+          expectedIv.set(ivPrefix);
+          new DataView(expectedIv.buffer).setUint32(8, chunkIndex, false);
+          if (!expectedIv.every((byte, offset) => byte === part[offset])) {
+            throw new Error(`Unexpected encrypted chunk order at chunk ${chunkIndex + 1}.`);
+          }
           let decrypted;
           try {
             decrypted = new Uint8Array(await crypto.subtle.decrypt(
