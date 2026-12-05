@@ -2,6 +2,7 @@
 import hashlib
 from contextlib import contextmanager
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 from vercel.blob import BlobNotFoundError, BlobPreconditionFailedError
 
@@ -38,6 +39,8 @@ class FakeBlobAPI:
 
     def get_blob(self, path, *, access):
         assert access == "private"
+        if path.startswith("https://"):
+            path = urlsplit(path).path.lstrip("/")
         if path not in self.items:
             raise BlobNotFoundError()
         body, etag = self.items[path]
@@ -46,7 +49,8 @@ class FakeBlobAPI:
     def head_blob(self, path):
         if path not in self.items:
             raise BlobNotFoundError()
-        return SimpleNamespace(size=len(self.items[path][0]))
+        return SimpleNamespace(size=len(self.items[path][0]), etag=self.items[path][1],
+                               url=f"https://test.private.blob.vercel-storage.com/{path}")
 
     def delete_blob(self, paths):
         for path in [paths] if isinstance(paths, str) else paths:
