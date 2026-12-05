@@ -9,6 +9,7 @@ import mimetypes
 import os
 import re
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 from werkzeug.utils import secure_filename
 
@@ -49,10 +50,17 @@ class VercelBlobStorage(StorageBackend):
     def _file_path(self, meta):
         return self._path("files", f'{meta["uploadId"]}_{secure_filename(meta["fileName"])}')
 
+    def _versioned_url(self, path):
+        # Blob delivery URLs are cached. Read the latest catalog ETag first and
+        # use it as a cache key after overwriting session metadata or a chunk.
+        head = self.client.head_blob(path)
+        separator = "&" if "?" in head.url else "?"
+        return f"{head.url}{separator}v={quote(head.etag, safe='')}"
+
     def _read(self, upload_id):
         from vercel.blob import BlobNotFoundError
         try:
-            result = self.client.get_blob(self._meta_path(upload_id), access="private")
+            result = self.client.get_blob(self._versioned_url(self._meta_path(upload_id)), access="private")
         except BlobNotFoundError:
             return None
         return json.loads(result.body)
@@ -103,7 +111,7 @@ class VercelBlobStorage(StorageBackend):
 
     def _verify_existing(self, meta, expected):
         digest = hashlib.sha256()
-        with self.client.stream_blob(meta["blobPath"], access="private") as stream:
+        with self.client.stream_blob(self._versioned_url(meta["blobPath"]), access="private") as stream:
             for block in stream:
                 digest.update(block)
         actual = digest.hexdigest()
@@ -161,7 +169,8 @@ class VercelBlobStorage(StorageBackend):
                                                    content_type=content_type) as upload:
                 buffer = bytearray()
                 for index in range(meta["totalChunks"]):
-                    part = self.client.get_blob(self._part_path(meta["uploadId"], index), access="private").body
+                    part = self.client.get_blob(
+                        self._versioned_url(self._part_path(meta["uploadId"], index)), access="private").body
                     expected_size = min(meta["chunkSize"], meta["size"] - index * meta["chunkSize"])
                     if len(part) != expected_size:
                         raise ValueError(f"Stored chunk {index} has an invalid size.")
@@ -180,7 +189,7 @@ class VercelBlobStorage(StorageBackend):
         return self._finish_meta(meta, actual, expected_sha256)
 
     def open_file(self, meta):
-        with self.client.stream_blob(meta["blobPath"], access="private") as stream:
+        with self.client.stream_blob(self._versioned_url(meta["blobPath"]), access="private") as stream:
             yield from stream
 
     def delete(self, upload_id):
