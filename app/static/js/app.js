@@ -1,4 +1,4 @@
-/* Relay UI: queue, protocol trace, chunk inspector, sharing and control surfaces. */
+/* ChunkUpload UI: queue, protocol trace, chunk inspector, sharing and control surfaces. */
 (function () {
   'use strict';
   const byId = (id) => document.getElementById(id);
@@ -17,6 +17,19 @@
   const validSameOriginUrl = (url) => {
     try { const parsed = new URL(url, location.origin); return parsed.origin === location.origin ? parsed : null; }
     catch (_) { return null; }
+  };
+  const icon = (name) => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.classList.add('icon'); svg.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', '#i-' + name); svg.appendChild(use); return svg;
+  };
+  const fileIcon = (name) => {
+    const extension = String(name || '').split('.').pop().toLowerCase();
+    if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg'].includes(extension)) return 'image';
+    if (['mp4', 'mov', 'webm', 'mp3', 'wav', 'm4a'].includes(extension)) return 'video';
+    if (['js', 'ts', 'py', 'json', 'html', 'css', 'md'].includes(extension)) return 'code';
+    return 'file';
   };
 
   const App = {
@@ -38,6 +51,8 @@
     benchRunning: false,
     commandIndex: 0,
     storageMode: 'local',
+    adminUploads: [],
+    labHistory: [],
 
     init() {
       this.adminToken = sessionStorage.getItem('relay-admin-token') || '';
@@ -49,7 +64,11 @@
       this.bindDialogs();
       this.bindChaosLab();
       this.bindChunkMap();
+      this.bindDashboard();
       this.updateThemeButton();
+      try { this.labHistory = JSON.parse(localStorage.getItem('chunkupload-lab-history') || '[]'); }
+      catch (_) { this.labHistory = []; }
+      this.renderLabHistory();
       this.renderQueue();
       this.renderHistory();
       if (this.queue.restore) {
@@ -60,6 +79,7 @@
         }).catch(() => this.updateResumeBanner());
       } else this.updateResumeBanner();
       this.checkHealth();
+      window.setInterval(() => { if (!document.hidden) this.checkHealth(); }, 30000);
       this.drawChart();
       this.drawChunkMap();
       this.showScreen((location.hash || '#upload').slice(1), false);
@@ -134,6 +154,20 @@
         this.showScreen(button.dataset.screen);
       }));
       byId('theme-toggle').addEventListener('click', () => this.toggleTheme());
+      byId('sidebar-toggle').addEventListener('click', () => {
+        const collapsed = document.body.classList.toggle('sidebar-collapsed');
+        byId('sidebar-toggle').setAttribute('aria-expanded', String(!collapsed));
+        byId('sidebar-toggle').setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+        localStorage.setItem('chunkupload-sidebar-collapsed', collapsed ? '1' : '0');
+      });
+      if (localStorage.getItem('chunkupload-sidebar-collapsed') === '1') {
+        document.body.classList.add('sidebar-collapsed');
+        byId('sidebar-toggle').setAttribute('aria-expanded', 'false');
+      }
+      byId('mobile-menu-toggle').addEventListener('click', () => this.setMobileMenu(!document.body.classList.contains('sidebar-open')));
+      byId('sidebar-scrim').addEventListener('click', () => this.setMobileMenu(false));
+      byId('role-user').addEventListener('click', () => { if (this.adminAuthed) this.signOutAdmin(); else this.showScreen('upload'); });
+      byId('role-admin').addEventListener('click', () => this.adminAuthed ? this.showScreen('all-uploads') : this.openAdminDialog());
       byId('command-trigger').addEventListener('click', () => this.openCommands());
       document.addEventListener('keydown', (event) => {
         if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
@@ -149,9 +183,19 @@
       });
       window.addEventListener('hashchange', () => this.showScreen((location.hash || '#upload').slice(1), false));
     },
+    setMobileMenu(open) {
+      document.body.classList.toggle('sidebar-open', open);
+      byId('mobile-menu-toggle').setAttribute('aria-expanded', String(open));
+      byId('mobile-menu-toggle').setAttribute('aria-label', open ? 'Close navigation' : 'Open navigation');
+    },
+    bindDashboard() {
+      ['history-search', 'history-status', 'history-sort'].forEach((id) => byId(id).addEventListener('input', () => this.renderHistory()));
+      byId('admin-search').addEventListener('input', () => this.renderAdminUploads());
+      byId('upload-another').addEventListener('click', () => { byId('file-input').click(); });
+    },
 
     showScreen(screen, updateHash = true) {
-      if (!['upload', 'my-uploads', 'all-uploads', 'test-lab'].includes(screen)) screen = 'upload';
+      if (!['upload', 'my-uploads', 'all-uploads', 'test-lab', 'about'].includes(screen)) screen = 'upload';
       this.activeScreen = screen;
       document.querySelectorAll('.app-screen').forEach((element) => element.classList.toggle('hidden', element.id !== 'screen-' + screen));
       document.querySelectorAll('.main-nav [data-screen]').forEach((button) => {
@@ -164,6 +208,7 @@
       if (screen === 'my-uploads') this.renderHistory();
       if (screen === 'all-uploads') this.loadAdminUploads();
       if (screen === 'test-lab') this.refreshChaosSessions();
+      this.setMobileMenu(false);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
 
@@ -174,12 +219,12 @@
     toggleTheme() {
       const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
       document.documentElement.dataset.theme = next;
-      localStorage.setItem('relay-theme', next);
+      localStorage.setItem('chunkupload-theme', next);
       this.updateThemeButton(); this.drawChunkMap();
     },
     updateThemeButton() {
       const dark = document.documentElement.dataset.theme === 'dark';
-      byId('theme-toggle').textContent = dark ? '☀' : '☾';
+      byId('theme-toggle').replaceChildren(icon(dark ? 'sun' : 'moon'));
       byId('theme-toggle').setAttribute('aria-label', dark ? 'Switch to light theme' : 'Switch to dark theme');
     },
 
@@ -317,11 +362,13 @@
     renderQueue() {
       const items = this.queue ? this.queue.items : [];
       byId('queue-count').textContent = items.length;
-      byId('nav-transfer-count').textContent = items.length;
+      byId('nav-transfer-count').textContent = window.StorageService ? Object.keys(StorageService.getAllUploads()).length : 0;
       byId('queue-empty').classList.toggle('hidden', items.length > 0);
       byId('queue-total').textContent = items.length + (items.length === 1 ? ' file' : ' files') + ' · ' + sizeText(items.reduce((sum, item) => sum + (item.file.size || 0), 0));
       const active = items.filter((item) => ['hashing', 'uploading', 'retrying', 'verifying'].includes(item.uploader.state)).length;
       byId('queue-summary').textContent = active ? active + ' active' : (items.length ? 'Ready to transfer' : 'No active transfers');
+      if (this.selectedItem && !items.includes(this.selectedItem)) this.selectedItem = items[0] || null;
+      this.renderSelectedFile();
       byId('start-all').disabled = !items.some((item) => ['queued', 'ready'].includes(item.status));
       byId('pause-all').disabled = !active;
       byId('resume-all').disabled = !items.some((item) => item.status === 'paused');
@@ -338,34 +385,31 @@
         row.setAttribute('aria-label', item.file.name + ', ' + state + ', ' + percent + ' percent');
         row.addEventListener('click', () => this.selectItem(item));
         row.addEventListener('keydown', (event) => { if (event.key === 'Enter') this.selectItem(item); });
-        const glyph = document.createElement('div'); glyph.className = 'file-glyph'; glyph.textContent = this.fileGlyph(item.file.name);
+        const glyph = document.createElement('div'); glyph.className = 'file-glyph'; glyph.appendChild(icon(fileIcon(item.file.name)));
         const main = document.createElement('div'); main.className = 'item-main';
         const title = document.createElement('div'); title.className = 'item-title';
         const name = document.createElement('strong'); name.textContent = item.file.webkitRelativePath || item.file.name; name.title = name.textContent;
         const status = document.createElement('span'); status.className = 'item-status'; status.dataset.status = state; status.textContent = state;
         title.append(name, status);
-        const sub = document.createElement('div'); sub.className = 'item-sub'; sub.textContent = sizeText(item.file.size) + ' · ' + percent + '% · ' + (item.uploader.totalChunks || '—') + ' chunks' + (progress.etaSec && progress.etaSec !== '--' ? ' · ETA ' + progress.etaSec : '');
+        const count = item.uploader.totalChunks || (this.storageMode === 'local' && !this.getUploadOptions().adaptive ? Math.ceil(item.file.size / this.getUploadOptions().chunkSizeBytes) : '—');
+        const sub = document.createElement('div'); sub.className = 'item-sub'; sub.textContent = sizeText(item.file.size) + ' · ' + percent + '% · ' + count + ' chunks' + (progress.etaSec && progress.etaSec !== '--' ? ' · ETA ' + progress.etaSec : '');
         const track = document.createElement('div'); track.className = 'item-progress' + (state === 'complete' ? ' complete' : '');
         const fill = document.createElement('span'); fill.style.width = percent + '%'; track.appendChild(fill);
         main.append(title, sub, track);
         const controls = document.createElement('div'); controls.className = 'item-controls';
-        if (['uploading', 'retrying', 'hashing'].includes(state)) controls.appendChild(this.itemButton('Ⅱ', 'Pause', () => this.queue.pause(item.id)));
-        if (state === 'paused') controls.appendChild(this.itemButton('▶', 'Resume', () => this.queue.resume(item.id)));
-        if (state === 'failed') controls.appendChild(this.itemButton('↻', 'Retry', () => this.queue.retry(item.id)));
-        if (!['complete', 'cancelled'].includes(state)) controls.appendChild(this.itemButton('×', 'Cancel', () => this.confirm('Cancel ' + item.file.name + '?', () => this.queue.cancel(item.id))));
-        if (state === 'complete') controls.appendChild(this.itemButton('↗', 'Share', () => this.showShare(item, item.uploader.completionData || {})));
-        if (['queued', 'ready', 'paused', 'failed'].includes(state)) controls.appendChild(this.itemButton('↑', 'Prioritize', () => this.queue.prioritize(item.id)));
+        if (['uploading', 'retrying', 'hashing'].includes(state)) controls.appendChild(this.itemButton('pause', 'Pause', () => this.queue.pause(item.id)));
+        if (state === 'paused') controls.appendChild(this.itemButton('play', 'Resume', () => this.queue.resume(item.id)));
+        if (state === 'failed') controls.appendChild(this.itemButton('rotate', 'Retry', () => this.queue.retry(item.id)));
+        if (!['complete', 'cancelled'].includes(state)) controls.appendChild(this.itemButton('x', 'Cancel', () => this.confirm('Cancel ' + item.file.name + '?', () => this.queue.cancel(item.id))));
+        if (state === 'complete') controls.appendChild(this.itemButton('check', 'Share', () => this.showShare(item, item.uploader.completionData || {})));
+        if (['queued', 'ready', 'paused', 'failed'].includes(state)) controls.appendChild(this.itemButton('upload', 'Prioritize', () => this.queue.prioritize(item.id)));
         row.append(glyph, main, controls); list.appendChild(row);
       }
     },
 
-    fileGlyph(name) {
-      const part = String(name || '').split('.').pop().toUpperCase();
-      return part.length >= 2 && part.length <= 4 ? part.slice(0, 3) : 'FILE';
-    },
     itemButton(label, title, handler) {
       const button = document.createElement('button');
-      button.type = 'button'; button.className = 'item-control'; button.textContent = label;
+      button.type = 'button'; button.className = 'item-control'; button.appendChild(icon(label));
       button.title = title; button.setAttribute('aria-label', title);
       button.addEventListener('click', (event) => { event.stopPropagation(); handler(); });
       return button;
@@ -377,7 +421,41 @@
       this.drawChunkMap();
       if (item.uploader.state === 'complete') this.showShare(item, item.uploader.completionData || {});
     },
+    renderSelectedFile() {
+      const item = this.selectedItem, card = byId('selected-file-card');
+      card.replaceChildren(); card.classList.toggle('hidden', !item);
+      if (!item) {
+        byId('monitor-status').textContent = 'Ready when you are';
+        byId('monitor-percent').textContent = '0%';
+        byId('monitor-fill').style.width = '0%';
+        byId('monitor-bytes').textContent = '0 B of 0 B uploaded';
+        byId('monitor-eta').textContent = 'ETA —';
+        return;
+      }
+      const glyph = document.createElement('span'); glyph.className = 'file-glyph'; glyph.appendChild(icon(fileIcon(item.file.name)));
+      const detail = document.createElement('span');
+      const name = document.createElement('strong'); name.textContent = item.file.name;
+      const sub = document.createElement('small');
+      const count = item.uploader.totalChunks || (this.storageMode === 'local' && !this.getUploadOptions().adaptive ? Math.ceil(item.file.size / this.getUploadOptions().chunkSizeBytes) : '—');
+      sub.textContent = sizeText(item.file.size) + ' · ' + count + ' chunks · ' + (item.uploader.fileSha256 ? 'SHA-256 calculated' : item.status === 'hashing' ? 'Calculating SHA-256…' : 'SHA-256 pending');
+      detail.append(name, sub); card.append(glyph, detail);
+      this.updateMonitor(this.progress.get(item.id) || {});
+    },
+    updateMonitor(progress) {
+      const item = this.selectedItem;
+      if (!item) return;
+      const state = item.status || item.uploader.state || 'queued';
+      const percent = state === 'complete' ? 100 : Math.max(0, Math.min(100, Number(progress.percent) || 0));
+      const done = state === 'complete' ? item.file.size : Number(progress.bytesDone) || item.uploader.bytesDone || 0;
+      byId('monitor-status').textContent = state === 'complete' ? 'Verified on server' : state.charAt(0).toUpperCase() + state.slice(1);
+      byId('monitor-percent').textContent = percent + '%';
+      byId('monitor-fill').style.width = percent + '%';
+      byId('monitor-fill').parentElement.setAttribute('aria-valuenow', String(percent));
+      byId('monitor-bytes').textContent = sizeText(done) + ' of ' + sizeText(item.file.size) + ' uploaded';
+      byId('monitor-eta').textContent = state === 'complete' ? 'Complete' : 'ETA ' + (progress.etaSec || '—');
+    },
     updateMetrics(progress) {
+      this.updateMonitor(progress);
       byId('metric-speed').textContent = Number(progress.speedMBps || 0).toFixed(2);
       byId('metric-chunks').textContent = Number(progress.doneChunks || 0).toLocaleString();
       byId('metric-chunks-total').textContent = '/ ' + Number(progress.totalChunks || (this.selectedItem && this.selectedItem.uploader.totalChunks) || 0).toLocaleString();
@@ -448,7 +526,9 @@
         if (index < 0) { tooltip.classList.add('hidden'); return; }
         const item = this.selectedItem, metric = (this.chunkMetrics.get(item.id) || new Map()).get(index);
         const state = (item.uploader.chunkStates || [])[index] || 'waiting';
-        tooltip.textContent = '#' + (index + 1) + ' · ' + state + (metric && metric.durationMs != null ? ' · ' + Math.round(metric.durationMs) + ' ms' : '');
+        const chunkSize = item.uploader.plainChunkSize || item.uploader.chunkSize || 2 * 1024 * 1024;
+        const chunkBytes = Math.max(0, Math.min(chunkSize, item.file.size - index * chunkSize));
+        tooltip.textContent = '#' + (index + 1) + ' · ' + sizeText(chunkBytes) + ' · ' + state + (metric && metric.durationMs != null ? ' · ' + Math.round(metric.durationMs) + ' ms' : '');
         tooltip.style.left = Math.min(event.offsetX + 10, canvas.clientWidth - 120) + 'px';
         tooltip.style.top = Math.min(event.offsetY + 10 - canvas.parentElement.scrollTop, 120) + 'px';
         tooltip.classList.remove('hidden');
@@ -529,7 +609,9 @@
       const full = absoluteUrl(url);
       byId('share-card').classList.remove('hidden');
       const encrypted = !!(item.uploader.encryption && item.uploader.encryption.enabled);
-      byId('share-title').textContent = encrypted ? 'Encrypted and ready to share' : 'Ready to share';
+      byId('share-title').textContent = 'Upload successfully verified';
+      const duration = item.uploader.startTime ? Math.max(1, Math.round((Date.now() - item.uploader.startTime) / 1000)) : null;
+      byId('share-meta').textContent = item.file.name + ' · ' + sizeText(item.file.size) + (duration ? ' · ' + duration + 's' : '') + ' · SHA-256 verified';
       byId('share-card').querySelector('p').textContent = encrypted
         ? 'The decryption key is in this complete link. Keep it safe: the server cannot recover it.'
         : 'Integrity verified. Anyone with this capability link can access the file until it expires.';
@@ -540,7 +622,7 @@
         byId('download-file').textContent = 'Open secure download';
       } else {
         byId('download-file').setAttribute('download', '');
-        byId('download-file').textContent = 'Download';
+        byId('download-file').textContent = 'Download Merged File';
       }
       this.renderPreview(item, full);
       this.renderQr(full);
@@ -628,19 +710,46 @@
 
     renderHistory() {
       const records = window.StorageService ? Object.values(StorageService.getAllUploads()) : [];
-      records.sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
-      byId('history-count').textContent = records.length;
+      const query = byId('history-search').value.trim().toLowerCase();
+      const filter = byId('history-status').value;
+      const sort = byId('history-sort').value;
+      const visible = records.filter((record) => {
+        const matchesName = (record.fileName || '').toLowerCase().includes(query);
+        return matchesName && (filter === 'all' || record.status === filter);
+      });
+      visible.sort((a, b) => {
+        if (sort === 'size-desc') return (Number(b.size) || 0) - (Number(a.size) || 0);
+        if (sort === 'size-asc') return (Number(a.size) || 0) - (Number(b.size) || 0);
+        const dates = new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0);
+        return sort === 'oldest' ? -dates : dates;
+      });
+      byId('history-count').textContent = visible.length + (visible.length === records.length ? '' : ' / ' + records.length);
+      byId('nav-transfer-count').textContent = records.length;
       const body = byId('my-uploads-body'); body.replaceChildren();
       if (!records.length) { this.emptyTable(body, 5, 'No transfers in this browser yet.'); return; }
-      for (const record of records) {
+      if (!visible.length) { this.emptyTable(body, 5, 'No transfers match these filters.'); return; }
+      for (const record of visible) {
         const row = document.createElement('tr');
-        const name = document.createElement('td'); const strong = document.createElement('strong'); strong.textContent = record.fileName || 'Untitled'; name.appendChild(strong);
+        const name = document.createElement('td'); name.className = 'file-cell';
+        const glyph = document.createElement('span'); glyph.className = 'file-type-icon'; glyph.appendChild(icon(fileIcon(record.fileName)));
+        const fileDetails = document.createElement('span'); fileDetails.className = 'file-details';
+        const strong = document.createElement('strong'); strong.textContent = record.fileName || 'Untitled';
+        const sub = document.createElement('small');
+        const done = Array.isArray(record.doneChunks) ? record.doneChunks.length : 0;
+        sub.textContent = (record.status === 'complete' ? 'Verified' : done + ' / ' + (record.totalChunks || 0) + ' chunks') + (record.uploadId ? ' · ' + record.uploadId : '');
+        fileDetails.append(strong, sub);
+        if (record.status !== 'complete' && record.totalChunks) {
+          const track = document.createElement('span'); track.className = 'history-progress';
+          const fill = document.createElement('span'); fill.style.width = Math.min(100, done / record.totalChunks * 100) + '%';
+          track.appendChild(fill); fileDetails.appendChild(track);
+        }
+        name.append(glyph, fileDetails);
         const size = document.createElement('td'); size.textContent = sizeText(record.size);
         const status = document.createElement('td'); const badge = document.createElement('span'); badge.className = 'status-tag ' + record.status; badge.textContent = record.status || 'unknown'; status.appendChild(badge);
         const date = document.createElement('td'); date.textContent = safeDate(record.updatedAt);
         const action = document.createElement('td');
         if (record.status === 'complete' && record.downloadUrl) {
-          const link = document.createElement('a'); link.className = 'button button-secondary button-small'; link.textContent = 'Open link'; link.href = absoluteUrl(record.downloadUrl); link.rel = 'noopener'; action.appendChild(link);
+          const link = document.createElement('a'); link.className = 'button button-secondary button-small'; link.textContent = 'Download'; link.href = absoluteUrl(record.downloadUrl); link.rel = 'noopener'; action.appendChild(link);
         } else if (['uploading', 'paused', 'failed'].includes(record.status)) {
           const button = document.createElement('button'); button.className = 'button button-secondary button-small'; button.textContent = 'Reattach';
           button.addEventListener('click', () => { this.pendingResume = record; this.showScreen('upload'); this.openResumeDialog(); }); action.appendChild(button);
@@ -680,9 +789,9 @@
           byId('benchmark-results').textContent = 'Proxy benchmark unavailable with direct object storage.';
           document.querySelector('#screen-test-lab .lab-badge').textContent = 'PROXY-ONLY LAB';
         }
-        chip.classList.add('is-online'); chip.querySelector('span:last-child').textContent = 'Service online';
+        chip.classList.remove('is-offline'); chip.classList.add('is-online'); chip.querySelector('span:last-child').textContent = 'Service online';
       } catch (_) {
-        chip.classList.add('is-offline'); chip.querySelector('span:last-child').textContent = 'Service offline';
+        chip.classList.remove('is-online'); chip.classList.add('is-offline'); chip.querySelector('span:last-child').textContent = 'Service offline';
       }
     },
     openAdminDialog() {
@@ -697,15 +806,18 @@
         if (!response.ok) throw new Error('Invalid admin token');
         this.adminToken = token; this.adminAuthed = true;
         sessionStorage.setItem('relay-admin-token', token);
+        byId('role-user').classList.remove('is-active'); byId('role-admin').classList.add('is-active');
         byId('admin-auth-button').textContent = 'Sign out';
         byId('admin-guard').classList.add('hidden'); byId('admin-content').classList.remove('hidden');
         if (byId('admin-dialog').open) byId('admin-dialog').close();
         if (notify) this.toast('Admin session verified', 'success');
-        if (this.activeScreen === 'all-uploads') this.loadAdminUploads();
+        if (notify) this.showScreen('all-uploads');
+        else if (this.activeScreen === 'all-uploads') this.loadAdminUploads();
         return true;
       } catch (error) {
         this.adminAuthed = false; this.adminToken = '';
         sessionStorage.removeItem('relay-admin-token');
+        byId('role-user').classList.add('is-active'); byId('role-admin').classList.remove('is-active');
         byId('admin-auth-button').textContent = 'Sign in';
         byId('admin-guard').classList.remove('hidden'); byId('admin-content').classList.add('hidden');
         if (notify) {
@@ -718,6 +830,7 @@
     signOutAdmin() {
       this.adminToken = ''; this.adminAuthed = false;
       sessionStorage.removeItem('relay-admin-token');
+      byId('role-user').classList.add('is-active'); byId('role-admin').classList.remove('is-active');
       byId('admin-auth-button').textContent = 'Sign in';
       byId('admin-content').classList.add('hidden');
       byId('admin-guard').classList.remove('hidden');
@@ -730,30 +843,56 @@
         return;
       }
       const body = byId('admin-uploads-body'); body.replaceChildren();
-      this.emptyTable(body, 7, 'Loading sessions…');
+      body.setAttribute('aria-busy', 'true');
+      for (let rowIndex = 0; rowIndex < 3; rowIndex++) {
+        const row = document.createElement('tr'); row.className = 'skeleton-row';
+        for (let column = 0; column < 9; column++) {
+          const cell = document.createElement('td'), line = document.createElement('span');
+          line.className = 'skeleton-line'; cell.appendChild(line); row.appendChild(cell);
+        }
+        body.appendChild(row);
+      }
       try {
         const response = await fetch(apiBase() + '/api/admin/uploads', { headers: { Authorization: 'Bearer ' + this.adminToken } });
         if (response.status === 401 || response.status === 403) { this.signOutAdmin(); this.toast('Admin session expired', 'error'); return; }
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.error || 'Could not load uploads');
-        body.replaceChildren();
-        if (data.storage) byId('admin-storage-summary').textContent = 'Storage: ' + (data.storage.totalMB || 0) + ' MB · ' + (data.storage.fileCount || 0) + ' files';
-        if (!data.uploads || !data.uploads.length) { this.emptyTable(body, 7, 'No uploads on this server.'); return; }
-        for (const upload of data.uploads) {
+        this.adminUploads = Array.isArray(data.uploads) ? data.uploads : [];
+        byId('admin-total').textContent = this.adminUploads.length.toLocaleString();
+        const complete = this.adminUploads.filter((upload) => upload.status === 'complete').length;
+        byId('admin-complete').textContent = complete.toLocaleString();
+        byId('admin-incomplete').textContent = (this.adminUploads.length - complete).toLocaleString();
+        byId('admin-storage').textContent = sizeText(data.storage && data.storage.totalBytes);
+        if (data.storage) byId('admin-storage-summary').textContent = (data.storage.fileCount || 0) + ' storage objects';
+        this.renderAdminUploads();
+      } catch (error) {
+        body.replaceChildren(); this.emptyTable(body, 9, error.message);
+      } finally {
+        body.removeAttribute('aria-busy');
+      }
+    },
+    renderAdminUploads() {
+      const body = byId('admin-uploads-body'); body.replaceChildren();
+      const query = byId('admin-search').value.trim().toLowerCase();
+      const visible = this.adminUploads.filter((upload) => (upload.fileName || '').toLowerCase().includes(query) || (upload.uploadId || '').toLowerCase().includes(query));
+      if (!this.adminUploads.length) { this.emptyTable(body, 9, 'No uploads on this server.'); return; }
+      if (!visible.length) { this.emptyTable(body, 9, 'No sessions match that search.'); return; }
+      for (const upload of visible) {
           const row = document.createElement('tr');
           const id = document.createElement('td'), code = document.createElement('code'); code.textContent = upload.uploadId; id.appendChild(code);
-          const name = document.createElement('td'), strong = document.createElement('strong'); strong.textContent = upload.fileName; name.appendChild(strong);
+          const name = document.createElement('td'); name.className = 'file-cell';
+          const glyph = document.createElement('span'); glyph.className = 'file-type-icon'; glyph.appendChild(icon(fileIcon(upload.fileName)));
+          const strong = document.createElement('strong'); strong.textContent = upload.fileName; name.append(glyph, strong);
           const size = document.createElement('td'); size.textContent = sizeText(upload.size);
           const progress = document.createElement('td'); progress.textContent = (upload.received || []).length + ' / ' + upload.totalChunks;
           const status = document.createElement('td'), badge = document.createElement('span'); badge.className = 'status-tag ' + upload.status; badge.textContent = upload.status; status.appendChild(badge);
-          const date = document.createElement('td'); date.textContent = safeDate(upload.createdAt);
+          const sha = document.createElement('td'), checksum = document.createElement('code'); checksum.className = 'checksum'; checksum.textContent = (upload.mergedSha256 || upload.fileSha256 || '—').slice(0, 12); checksum.title = upload.mergedSha256 || upload.fileSha256 || ''; sha.appendChild(checksum);
+          const created = document.createElement('td'); created.textContent = safeDate(upload.createdAt);
+          const updated = document.createElement('td'); updated.textContent = safeDate(upload.updatedAt);
           const action = document.createElement('td'), button = document.createElement('button');
           button.type = 'button'; button.className = 'button button-secondary button-small'; button.textContent = 'Delete';
           button.addEventListener('click', () => this.confirm('Delete ' + upload.fileName + ' and all stored chunks?', () => this.deleteAdminUpload(upload.uploadId)));
-          action.appendChild(button); row.append(id, name, size, progress, status, date, action); body.appendChild(row);
-        }
-      } catch (error) {
-        body.replaceChildren(); this.emptyTable(body, 7, error.message);
+          action.appendChild(button); row.append(id, name, size, progress, status, sha, created, updated, action); body.appendChild(row);
       }
     },
     async deleteAdminUpload(id) {
@@ -776,6 +915,14 @@
       byId('run-benchmark').addEventListener('click', () => this.runBenchmark());
       byId('export-benchmark-json').addEventListener('click', () => this.exportBenchmark('json'));
       byId('export-benchmark-csv').addEventListener('click', () => this.exportBenchmark('csv'));
+      document.querySelectorAll('[data-payload-size]').forEach((button) => button.addEventListener('click', () => {
+        byId('benchmark-size').value = button.dataset.payloadSize;
+        document.querySelectorAll('[data-payload-size]').forEach((option) => {
+          const active = option === button;
+          option.classList.toggle('is-active', active);
+          option.setAttribute('aria-pressed', String(active));
+        });
+      }));
     },
     refreshChaosSessions() {
       const select = byId('chaos-session'), selected = select.value;
@@ -851,6 +998,10 @@
         byId('benchmark-results').textContent = 'Running parallel transfer…';
         this.benchResults.push(await this.runBenchmarkCase('parallel', sizeMB, { chunkSizeBytes: 2 * 1024 * 1024, concurrency: 4, adaptive: true, chaosProfile: profile }));
         this.renderBenchmark();
+        this.labHistory.unshift({ at: new Date().toISOString(), sizeMB, results: this.benchResults });
+        this.labHistory = this.labHistory.slice(0, 10);
+        try { localStorage.setItem('chunkupload-lab-history', JSON.stringify(this.labHistory)); } catch (_) {}
+        this.renderLabHistory();
         byId('export-benchmark-json').disabled = false;
         byId('export-benchmark-csv').disabled = false;
       } catch (error) { byId('benchmark-results').textContent = error.message; this.toast(error.message, 'error'); }
@@ -895,6 +1046,31 @@
         ? 'Both runs used the same payload and verified their SHA-256 on completion.'
         : 'One or more runs failed verification. Check the protocol trace and exported report.'; box.appendChild(note);
     },
+    renderLabHistory() {
+      const host = byId('lab-history'); host.replaceChildren();
+      if (!Array.isArray(this.labHistory) || !this.labHistory.length) {
+        const empty = document.createElement('p'); empty.className = 'table-empty'; empty.textContent = 'No benchmarks run yet. Results will be saved in this browser.'; host.appendChild(empty); return;
+      }
+      for (const run of this.labHistory) {
+        if (!Array.isArray(run.results)) continue;
+        const card = document.createElement('article'); card.className = 'lab-run';
+        const heading = document.createElement('div'); heading.className = 'lab-run-heading';
+        const title = document.createElement('strong'); title.textContent = sizeText(Number(run.sizeMB) * 1048576) + ' payload';
+        const date = document.createElement('small'); date.textContent = safeDate(run.at);
+        heading.append(title, date); card.appendChild(heading);
+        const maxSpeed = Math.max(1, ...run.results.map((result) => Number(result.throughputMBps) || 0));
+        for (const result of run.results) {
+          const line = document.createElement('div'); line.className = 'lab-run-row';
+          const label = document.createElement('span'); label.textContent = result.strategy === 'parallel' ? 'Parallel · 4 workers' : 'Baseline · 1 worker';
+          const track = document.createElement('span'); track.className = 'lab-run-track';
+          const fill = document.createElement('span'); fill.style.width = Math.max(2, (Number(result.throughputMBps) || 0) / maxSpeed * 100) + '%';
+          track.appendChild(fill);
+          const measured = document.createElement('strong'); measured.textContent = result.checksumVerified ? result.throughputMBps + ' MB/s' : 'Failed';
+          line.append(label, track, measured); card.appendChild(line);
+        }
+        host.appendChild(card);
+      }
+    },
     exportBenchmark(format) {
       if (!this.benchResults.length) return;
       let content, mime, extension;
@@ -907,7 +1083,7 @@
         mime = 'text/csv'; extension = 'csv';
       }
       const link = document.createElement('a'), url = URL.createObjectURL(new Blob([content], { type: mime }));
-      link.href = url; link.download = 'relay-benchmark-' + new Date().toISOString().slice(0, 10) + '.' + extension;
+      link.href = url; link.download = 'chunkupload-benchmark-' + new Date().toISOString().slice(0, 10) + '.' + extension;
       document.body.appendChild(link); link.click(); link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
     },
@@ -948,10 +1124,11 @@
     },
     commands() {
       return [
-        { label: 'Go to Overview', hint: 'Navigation', run: () => this.showScreen('upload') },
-        { label: 'Go to Transfers', hint: 'Navigation', run: () => this.showScreen('my-uploads') },
-        { label: 'Go to Chaos lab', hint: 'Navigation', run: () => this.showScreen('test-lab') },
-        { label: 'Go to Admin', hint: 'Navigation', run: () => this.showScreen('all-uploads') },
+        { label: 'Go to Upload Files', hint: 'Navigation', run: () => this.showScreen('upload') },
+        { label: 'Go to My Uploads', hint: 'Navigation', run: () => this.showScreen('my-uploads') },
+        { label: 'Go to Reliability Lab', hint: 'Navigation', run: () => this.showScreen('test-lab') },
+        { label: 'Go to Server Sessions', hint: 'Navigation', run: () => this.showScreen('all-uploads') },
+        { label: 'Go to About Project', hint: 'Navigation', run: () => this.showScreen('about') },
         { label: 'Toggle theme', hint: 'Appearance', run: () => this.toggleTheme() },
         { label: 'Pause all transfers', hint: 'Queue', run: () => this.queue.pauseAll() },
         { label: 'Resume all transfers', hint: 'Queue', run: () => this.queue.resumeAll() },

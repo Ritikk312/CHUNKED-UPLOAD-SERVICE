@@ -15,6 +15,7 @@ test('workspace works on desktop and mobile without browser errors', async ({ pa
   await page.goto('/');
   await expect(page.locator('#dropzone')).toBeVisible();
   await expect(page.locator('#queue-list')).toBeVisible();
+  await page.screenshot({ path: 'test-results/desktop-dark.png', fullPage: true, animations: 'disabled' });
 
   const initialTheme = await page.locator('html').getAttribute('data-theme');
   await page.locator('#theme-toggle').click();
@@ -32,7 +33,7 @@ test('workspace works on desktop and mobile without browser errors', async ({ pa
   await page.screenshot({ path: 'test-results/desktop.png', fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator('#dropzone')).toBeVisible();
-  await page.screenshot({ path: 'test-results/mobile.png', fullPage: true });
+  await page.screenshot({ path: 'test-results/mobile.png', animations: 'disabled' });
   expect(errors).toEqual([]);
 });
 

@@ -4,12 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <meta name="theme-color" content="#0b1020">
-  <title>Secure download — Relay</title>
+  <meta name="theme-color" content="#09090b">
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <title>Secure download — ChunkUpload</title>
+  <script>document.documentElement.dataset.theme=localStorage.getItem('chunkupload-theme')||localStorage.getItem('relay-theme')||'dark';</script>
   <style>
-    :root { color-scheme: dark; font: 16px/1.5 Inter, system-ui, -apple-system, sans-serif; background: #0b1020; color: #e9efff; }
+    :root { color-scheme: dark; font: 16px/1.5 Inter, system-ui, -apple-system, sans-serif; background: #09090b; color: #e9efff; }
     * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100vh; background: radial-gradient(circle at 80% 10%, #1f2e5c 0, transparent 34%), #0b1020; }
+    body { margin: 0; min-height: 100vh; background: radial-gradient(circle at 80% 10%, #19172e 0, transparent 34%), #09090b; }
     main { width: min(700px, calc(100% - 40px)); margin: 0 auto; padding: 48px 0 80px; }
     .brand { color: #eff3ff; font-size: 23px; font-weight: 800; letter-spacing: -.06em; text-decoration: none; }
     .brand span { color: #8ba3ff; }
@@ -38,17 +40,28 @@
     #preview iframe { height: 460px; }
     #preview pre { max-height: 340px; overflow: auto; padding: 18px; border-radius: 10px; background: #090f1d; color: #dce5fc; white-space: pre-wrap; overflow-wrap: anywhere; }
     .footnote { color: #7f8ba7; font-size: 13px; margin-top: 20px; }
+    :root[data-theme=light] { color-scheme: light; background: #f5f6fa; color: #172033; }
+    :root[data-theme=light] body { background: radial-gradient(circle at 80% 10%, #e9e8ff 0, transparent 35%), #f5f6fa; }
+    :root[data-theme=light] .brand { color: #172033; }
+    :root[data-theme=light] .brand span,:root[data-theme=light] .eyebrow { color: #625be5; }
+    :root[data-theme=light] .intro,:root[data-theme=light] .file small,:root[data-theme=light] #status { color: #57647a; }
+    :root[data-theme=light] .card { background: #fff; border-color: #d9deeb; box-shadow: 0 16px 50px #26355615; }
+    :root[data-theme=light] .glyph { background: #eeedff; border-color: #c6c3fb; color: #625be5; }
+    :root[data-theme=light] button.secondary { color: #30415f; border-color: #c7d0e1; }
+    :root[data-theme=light] button.secondary:hover { background: #eff1f8; }
+    :root[data-theme=light] .progress { background: #e5e9f3; }
+    :root[data-theme=light] .footnote { color: #6f7d93; }
   </style>
   <script src="/static/js/decrypt.js" defer></script>
 </head>
 <body>
   <main>
-    <a class="brand" href="/">relay<span>.</span></a>
+    <a class="brand" href="/">Chunk<span>Upload</span></a>
     <p class="eyebrow">PRIVATE TRANSFER</p>
     <h1>Only your link<br>holds the key.</h1>
     <p class="intro">This file was encrypted in the sender's browser. The decryption key stays in the link fragment and is never sent to the server.</p>
     <section class="card" aria-labelledby="file-name">
-      <div class="file"><div class="glyph" aria-hidden="true">◇</div><div><strong id="file-name">Encrypted file</strong><small id="file-size">Checking link…</small></div></div>
+      <div class="file"><div class="glyph" aria-hidden="true"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h9l5 5v13H5V3ZM14 3v5h5M8 13h8m-8 4h8"/></svg></div><div><strong id="file-name">Encrypted file</strong><small id="file-size">Checking link…</small></div></div>
       <div class="actions"><button id="download" type="button" disabled>Decrypt &amp; download</button><button id="copy-link" class="secondary" type="button">Copy secure link</button></div>
       <div class="progress" role="progressbar" aria-label="Decryption progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="progress-fill"></div></div>
       <div id="status" role="status" aria-live="polite">Reading decryption details…</div>

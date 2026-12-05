@@ -1,6 +1,6 @@
-# Relay — verified file transfers
+# ChunkUpload — verified file transfers
 
-Relay is a browser based upload and sharing platform. It splits files into independently retryable chunks, verifies each chunk, and checks the SHA-256 of the assembled file before sharing. The interface shows live throughput, latency, retries, a canvas chunk map, and the HTTP event stream.
+ChunkUpload is a browser based upload and sharing platform. It splits files into independently retryable chunks, verifies each chunk, and checks the SHA-256 of the assembled file before sharing. The dashboard shows live throughput, latency, retries, a canvas chunk map, and the HTTP event stream.
 
 The canonical frontend lives in app/templates and app/static. Flask serves both the interface and API from app/server.py.
 
@@ -12,6 +12,7 @@ The canonical frontend lives in app/templates and app/static. Flask serves both 
 - Upload capability tokens, separate share tokens with optional expiry and download limits, and an admin bearer token.
 - Per-session chaos profiles for proxy uploads, with 409 checksum rejection and recovery.
 - Dark and light themes, command palette, live telemetry, safe previews, QR links generated locally, and benchmark JSON/CSV export.
+- Responsive sidebar dashboard, searchable local and server history, measured benchmark history, and a five-page workspace.
 
 ## Run locally
 
@@ -50,7 +51,7 @@ Configure bucket CORS for the app origin. The browser needs PUT for direct parts
 
 S3 multipart parts are at least 5 MiB except the last, with at most 10,000 parts. The browser chooses a uniform size for each upload session. The local proxy uses smaller parts; on Vercel it defaults to at most 4 MiB, below the default 4.5 MB function request limit. MAX_PROXY_CHUNK_BYTES can change the server-side proxy limit, but direct multipart is the intended large-file path.
 
-S3 multipart SHA-256 is a composite checksum, not the SHA-256 of the complete byte stream. Relay streams the completed object once to verify its full SHA-256. S3_VERIFY_MODE=sync performs this in the request; S3_VERIFY_MODE=deferred returns a verifying status and requires a long-lived companion process:
+S3 multipart SHA-256 is a composite checksum, not the SHA-256 of the complete byte stream. ChunkUpload streams the completed object once to verify its full SHA-256. S3_VERIFY_MODE=sync performs this in the request; S3_VERIFY_MODE=deferred returns a verifying status and requires a long-lived companion process:
 
     STORAGE_DRIVER=s3 python3 -m app.storage.verify --watch
 
@@ -66,7 +67,7 @@ Completed files receive a different capability share token in the download URL. 
 
 On S3, a valid share request redirects to a 60-second signed object URL. Expiry and maxDownloads are checked when issuing that redirect. The signed URL can be reused until its short expiry, so maxDownloads is not a strict one-time cap for S3. A gated download proxy is needed for strict enforcement.
 
-For encrypted transfers, Relay generates a new AES-256-GCM key and nonce prefix in the browser, encrypts every chunk, and verifies the ciphertext SHA-256 on the server. Recipients use /share/:id to decrypt in their browser. The fragment key is never sent to Flask or the object store. Keep the full URL private: anyone holding it can decrypt while the share token is valid. Losing the fragment key makes recovery impossible.
+For encrypted transfers, ChunkUpload generates a new AES-256-GCM key and nonce prefix in the browser, encrypts every chunk, and verifies the ciphertext SHA-256 on the server. Recipients use /share/:id to decrypt in their browser. The fragment key is never sent to Flask or the object store. Keep the full URL private: anyone holding it can decrypt while the share token is valid. Losing the fragment key makes recovery impossible.
 
 ## API
 
@@ -97,7 +98,7 @@ Chaos fault injection applies to Flask proxy PUT requests. Direct S3 PUTs bypass
     pnpm exec playwright install chromium
     pnpm test:e2e
 
-Python tests cover parallel out-of-order writes, checksum corruption and retry, per-session chaos isolation, capability auth, share limits, cleanup, and S3 multipart behavior with a fake object store. Browser tests cover the upload and sharing flow, encrypted decryption, pause and resume, limited-share previews, theme, command palette, and desktop/mobile rendering. The GitHub Actions workflow in .github/workflows/ci.yml runs both suites and uploads browser artifacts.
+Python tests cover parallel out-of-order writes, checksum corruption and retry, per-session chaos isolation, capability auth, share limits, cleanup, and S3 multipart behavior with a fake object store. Browser tests cover upload and sharing, encrypted decryption, pause and resume, limited-share previews, the dashboard, local history, admin sessions, measured benchmarks, theme, command palette, and desktop/mobile rendering. The GitHub Actions workflow in .github/workflows/ci.yml runs both suites and uploads browser artifacts.
 
 A real S3/R2 smoke test requires configured bucket credentials. The fake-object-store tests verify API logic and concurrency behavior, but cannot prove a provider's CORS or multipart settings.
 
