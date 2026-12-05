@@ -51,6 +51,7 @@
     benchRunning: false,
     commandIndex: 0,
     storageMode: 'local',
+    serviceStatus: 'checking',
     adminUploads: [],
     labHistory: [],
 
@@ -255,7 +256,7 @@
       [byId('chunk-size-select'), byId('concurrency-select'), byId('encrypt-toggle')].forEach((select) => select.addEventListener('change', () => {
         this.updateQueueOptions();
         const chosen = Number(byId('chunk-size-select').value);
-        byId('transfer-hint').textContent = chosen > 4 * 1024 * 1024 ? 'Larger parts require direct object storage. Proxy mode is capped at 4 MB.' : 'Proxy uploads use server-safe chunks. Direct object storage supports larger parts.';
+        if (this.serviceStatus === 'ok') byId('transfer-hint').textContent = chosen > 4 * 1024 * 1024 ? 'Larger parts require direct object storage. Proxy mode is capped at 4 MB.' : 'Proxy uploads use server-safe chunks. Direct object storage supports larger parts.';
       }));
     },
 
@@ -369,7 +370,7 @@
       byId('queue-summary').textContent = active ? active + ' active' : (items.length ? 'Ready to transfer' : 'No active transfers');
       if (this.selectedItem && !items.includes(this.selectedItem)) this.selectedItem = items[0] || null;
       this.renderSelectedFile();
-      byId('start-all').disabled = !items.some((item) => ['queued', 'ready'].includes(item.status));
+      byId('start-all').disabled = this.serviceStatus !== 'ok' || !items.some((item) => ['queued', 'ready'].includes(item.status));
       byId('pause-all').disabled = !active;
       byId('resume-all').disabled = !items.some((item) => item.status === 'paused');
       byId('cancel-all').disabled = !items.some((item) => !['complete', 'cancelled'].includes(item.status));
@@ -779,9 +780,20 @@
       const chip = byId('connection-status');
       try {
         const response = await fetch(apiBase() + '/api/health');
+        const health = await response.json().catch(() => ({}));
+        if (health.status === 'unconfigured') {
+          this.serviceStatus = 'unconfigured';
+          chip.classList.remove('is-online'); chip.classList.add('is-offline');
+          chip.querySelector('span:last-child').textContent = 'Storage unconfigured';
+          byId('transfer-hint').textContent = 'This deployment needs object storage configuration before uploads can start.';
+          this.renderQueue();
+          return;
+        }
         if (!response.ok) throw new Error('unavailable');
-        const health = await response.json();
+        this.serviceStatus = 'ok';
         this.storageMode = health.storageMode || 'local';
+        const chosen = Number(byId('chunk-size-select').value);
+        byId('transfer-hint').textContent = chosen > 4 * 1024 * 1024 ? 'Larger parts require direct object storage. Proxy mode is capped at 4 MB.' : 'Proxy uploads use server-safe chunks. Direct object storage supports larger parts.';
         if (this.storageMode === 's3') {
           byId('apply-chaos').disabled = true;
           byId('run-benchmark').disabled = true;
@@ -790,8 +802,12 @@
           document.querySelector('#screen-test-lab .lab-badge').textContent = 'PROXY-ONLY LAB';
         }
         chip.classList.remove('is-offline'); chip.classList.add('is-online'); chip.querySelector('span:last-child').textContent = 'Service online';
+        this.renderQueue();
       } catch (_) {
+        this.serviceStatus = 'offline';
         chip.classList.remove('is-online'); chip.classList.add('is-offline'); chip.querySelector('span:last-child').textContent = 'Service offline';
+        byId('transfer-hint').textContent = 'Upload service is unavailable. Check your connection and try again.';
+        this.renderQueue();
       }
     },
     openAdminDialog() {

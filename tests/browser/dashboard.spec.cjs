@@ -88,3 +88,16 @@ test('reliability benchmark records measured results across reloads', async ({ p
   await expect(page.locator('#lab-history .lab-run')).toHaveCount(1);
   expect(errors).toEqual([]);
 });
+
+test('an unconfigured deployment explains why uploads are unavailable', async ({ page }) => {
+  await page.route('**/api/health', route => route.fulfill({
+    status: 503,
+    contentType: 'application/json',
+    body: JSON.stringify({ status: 'unconfigured', storageMode: 'local' }),
+  }));
+  await page.goto('/');
+  await expect(page.locator('#connection-status')).toContainText('Storage unconfigured');
+  await expect(page.locator('#transfer-hint')).toContainText('needs object storage configuration');
+  await page.locator('#file-input').setInputFiles({ name: 'queued.txt', mimeType: 'text/plain', buffer: Buffer.from('queued') });
+  await expect(page.locator('#start-all')).toBeDisabled();
+});
