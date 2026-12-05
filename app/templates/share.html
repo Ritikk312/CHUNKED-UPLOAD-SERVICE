@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#0b1020">
+  <title>Secure download — Relay</title>
+  <style>
+    :root { color-scheme: dark; font: 16px/1.5 Inter, system-ui, -apple-system, sans-serif; background: #0b1020; color: #e9efff; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: radial-gradient(circle at 80% 10%, #1f2e5c 0, transparent 34%), #0b1020; }
+    main { width: min(700px, calc(100% - 40px)); margin: 0 auto; padding: 48px 0 80px; }
+    .brand { color: #eff3ff; font-size: 23px; font-weight: 800; letter-spacing: -.06em; text-decoration: none; }
+    .brand span { color: #8ba3ff; }
+    .eyebrow { margin: 90px 0 14px; color: #91a8ff; font-size: 11px; font-weight: 700; letter-spacing: .18em; }
+    h1 { margin: 0; font-size: clamp(36px, 7vw, 64px); line-height: 1.08; letter-spacing: -.055em; }
+    .intro { max-width: 570px; color: #a9b4ce; margin: 20px 0 32px; }
+    .card { border: 1px solid #33415f; border-radius: 20px; padding: 28px; background: rgba(18, 27, 48, .88); box-shadow: 0 20px 70px #02071466; }
+    .file { display: flex; align-items: center; gap: 18px; margin-bottom: 28px; }
+    .glyph { width: 56px; height: 56px; display: grid; place-items: center; border: 1px solid #627add; border-radius: 15px; background: #2b3b74; color: #c8d3ff; font-size: 26px; }
+    .file strong { display: block; overflow-wrap: anywhere; font-size: 18px; }
+    .file small { display: block; color: #99a8c7; margin-top: 2px; }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    button { min-height: 44px; padding: 10px 18px; border-radius: 10px; border: 1px solid #6077e9; background: #637df4; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+    button:hover { background: #7890ff; }
+    button:focus-visible { outline: 3px solid #a7b8ff; outline-offset: 3px; }
+    button.secondary { background: transparent; border-color: #435371; color: #d3dcf3; }
+    button.secondary:hover { background: #253252; }
+    button:disabled { cursor: not-allowed; opacity: .5; }
+    .progress { width: 100%; height: 6px; margin: 24px 0 10px; overflow: hidden; border-radius: 9px; background: #253351; }
+    .progress > div { width: 0; height: 100%; background: #8ba3ff; transition: width .2s; }
+    #status { min-height: 24px; color: #adb9d3; font-size: 14px; }
+    #status.error { color: #ffadb5; }
+    #preview { margin-top: 24px; }
+    #preview img, #preview video, #preview audio, #preview iframe { max-width: 100%; width: 100%; border: 0; border-radius: 10px; }
+    #preview img, #preview video, #preview iframe { max-height: 460px; object-fit: contain; background: #070c17; }
+    #preview iframe { height: 460px; }
+    #preview pre { max-height: 340px; overflow: auto; padding: 18px; border-radius: 10px; background: #090f1d; color: #dce5fc; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .footnote { color: #7f8ba7; font-size: 13px; margin-top: 20px; }
+  </style>
+  <script src="/static/js/decrypt.js" defer></script>
+</head>
+<body>
+  <main>
+    <a class="brand" href="/">relay<span>.</span></a>
+    <p class="eyebrow">PRIVATE TRANSFER</p>
+    <h1>Only your link<br>holds the key.</h1>
+    <p class="intro">This file was encrypted in the sender's browser. The decryption key stays in the link fragment and is never sent to the server.</p>
+    <section class="card" aria-labelledby="file-name">
+      <div class="file"><div class="glyph" aria-hidden="true">◇</div><div><strong id="file-name">Encrypted file</strong><small id="file-size">Checking link…</small></div></div>
+      <div class="actions"><button id="download" type="button" disabled>Decrypt &amp; download</button><button id="copy-link" class="secondary" type="button">Copy secure link</button></div>
+      <div class="progress" role="progressbar" aria-label="Decryption progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="progress-fill"></div></div>
+      <div id="status" role="status" aria-live="polite">Reading decryption details…</div>
+      <div id="preview"></div>
+    </section>
+    <p class="footnote">Keep this link private. Anyone who has it can decrypt the file while the share token remains valid.</p>
+  </main>
+</body>
+</html>

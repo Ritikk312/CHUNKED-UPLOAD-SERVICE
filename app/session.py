@@ -1,410 +1,294 @@
-import os
-import json
-import math
-import re
-import uuid
+"""Upload lifecycle and capability tokens, independent of the storage driver."""
 import hashlib
-import shutil
-from datetime import datetime, timezone
+import hmac
+import math
+import os
+import re
+import secrets
+import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from werkzeug.utils import secure_filename
+from app.storage import get_storage_backend
 
-# Default chunk size: 2 MB = 2,097,152 bytes
 DEFAULT_CHUNK_SIZE = 2 * 1024 * 1024
-MAX_FILE_SIZE = None  # No fixed upper file size limit
-
-
-def _resolve_storage_dir():
-    """Use repo storage locally, or /tmp when running on read-only serverless (e.g. Vercel)."""
-    env_dir = os.environ.get("UPLOAD_STORAGE_DIR")
-    if env_dir:
-        return Path(env_dir)
-    repo_storage = Path(__file__).resolve().parent.parent / "storage"
-    if os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"):
-        return Path("/tmp") / "chunked_upload_storage"
-    try:
-        repo_storage.mkdir(parents=True, exist_ok=True)
-        probe = repo_storage / ".write_test"
-        probe.touch()
-        probe.unlink()
-        return repo_storage
-    except OSError:
-        return Path("/tmp") / "chunked_upload_storage"
-
-
-BASE_STORAGE_DIR = _resolve_storage_dir()
+MAX_FILE_SIZE = None
+BASE_STORAGE_DIR = Path(os.environ.get("UPLOAD_STORAGE_DIR", Path(__file__).resolve().parent.parent / "storage"))
 UPLOADS_DIR = BASE_STORAGE_DIR / "uploads"
 FILES_DIR = BASE_STORAGE_DIR / "files"
+ID_PATTERN = re.compile(r"u_[0-9a-f]{8}(?:[0-9a-f]{24})?\Z")
+SHA_PATTERN = re.compile(r"[0-9a-fA-F]{64}\Z")
+DEFAULT_CHAOS = {"failRate": 0, "killAtPercent": 0, "latencyMs": 0, "jitterMs": 0, "corruptRate": 0}
+
+
+def utcnow():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def valid_upload_id(upload_id):
+    return isinstance(upload_id, str) and bool(ID_PATTERN.fullmatch(upload_id))
+
+
+def validate_chaos_profile(profile):
+    if profile is None:
+        return DEFAULT_CHAOS.copy()
+    if not isinstance(profile, dict):
+        raise ValueError("chaosProfile must be an object.")
+    result = DEFAULT_CHAOS.copy()
+    limits = {"failRate": 50, "killAtPercent": 100, "latencyMs": 10000, "jitterMs": 5000, "corruptRate": 50}
+    for key, value in profile.items():
+        if key not in limits:
+            raise ValueError(f"Unknown chaos setting: {key}.")
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value > limits[key]:
+            raise ValueError(f"{key} must be an integer between 0 and {limits[key]}.")
+        result[key] = value
+    return result
 
 
 class UploadSession:
-    """
-    Manages the lifecycle of a chunked upload session:
-    - Session creation and metadata storage (JSON)
-    - Idempotent chunk saving with per-chunk SHA-256 verification
-    - In-order merging and whole-file SHA-256 checksum verification
-    """
-
-    def __init__(self, meta_dict, uploads_dir=None, files_dir=None):
+    def __init__(self, meta_dict, uploads_dir=None, files_dir=None, storage=None):
         self.meta = meta_dict
-        self.uploads_dir = Path(uploads_dir) if uploads_dir else UPLOADS_DIR
-        self.files_dir = Path(files_dir) if files_dir else FILES_DIR
+        self.storage = storage or get_storage_backend(uploads_dir, files_dir)
+        self.uploads_dir = getattr(self.storage, "uploads_dir", None)
+        self.files_dir = getattr(self.storage, "files_dir", None)
+        self.created_upload_token = None
 
     @property
-    def upload_id(self):
-        return self.meta["uploadId"]
-
+    def upload_id(self): return self.meta["uploadId"]
     @property
-    def file_name(self):
-        return self.meta["fileName"]
-
+    def file_name(self): return self.meta["fileName"]
     @property
-    def original_file_name(self):
-        return self.meta.get("originalFileName", self.file_name)
-
+    def original_file_name(self): return self.meta.get("originalFileName", self.file_name)
     @property
-    def size(self):
-        return self.meta["size"]
-
+    def size(self): return self.meta["size"]
     @property
-    def chunk_size(self):
-        return self.meta["chunkSize"]
-
+    def chunk_size(self): return self.meta["chunkSize"]
     @property
-    def total_chunks(self):
-        return self.meta["totalChunks"]
-
+    def total_chunks(self): return self.meta["totalChunks"]
     @property
-    def file_sha256(self):
-        return self.meta["fileSha256"]
-
+    def file_sha256(self): return self.meta.get("fileSha256", "")
     @property
-    def status(self):
-        return self.meta.get("status", "uploading")
-
+    def status(self): return self.meta.get("status", "uploading")
     @status.setter
-    def status(self, val):
-        self.meta["status"] = val
-
+    def status(self, value): self.meta["status"] = value
     @property
-    def received(self):
-        return self.meta.get("received", [])
-
+    def received(self): return self.storage.received(self.meta)
     @property
-    def session_dir(self):
-        return self.uploads_dir / self.upload_id
-
+    def session_dir(self): return self.storage.session_dir(self.upload_id)
     @property
-    def chunks_dir(self):
-        return self.session_dir / "chunks"
-
+    def chunks_dir(self): return self.storage.chunks_dir(self.upload_id)
     @property
-    def meta_path(self):
-        return self.session_dir / "meta.json"
-
+    def meta_path(self): return self.session_dir / "meta.json"
     @property
-    def merged_file_path(self):
-        safe_name = secure_filename(self.file_name) or "uploaded_file"
-        return self.files_dir / f"{self.upload_id}_{safe_name}"
+    def merged_file_path(self): return self.storage.file_path(self.meta)
 
-    def save_meta(self):
-        """Persist metadata to JSON file atomically."""
-        self.meta["updatedAt"] = datetime.now(timezone.utc).isoformat()
-        temp_meta = self.session_dir / "meta.json.tmp"
-        with open(temp_meta, "w", encoding="utf-8") as f:
-            json.dump(self.meta, f, indent=2)
-        temp_meta.replace(self.meta_path)
+    def chunk_file_path(self, index):
+        return self.storage.chunk_path(self.upload_id, index)
 
-    @classmethod
-    def validate_creation_params(cls, file_name, size, chunk_size, total_chunks, file_sha256):
-        """Strict validation of parameters for creating an upload session."""
-        if not file_name or not isinstance(file_name, str) or not file_name.strip():
+    @staticmethod
+    def validate_creation_params(file_name, size, chunk_size, total_chunks, file_sha256, storage_mode="local"):
+        if not isinstance(file_name, str) or not file_name.strip():
             raise ValueError("File name is required and cannot be empty.")
-
-        if not isinstance(size, int) or size <= 0:
+        if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
             raise ValueError("File size must be greater than 0 bytes.")
-
         if MAX_FILE_SIZE is not None and size > MAX_FILE_SIZE:
-            max_gb = MAX_FILE_SIZE // (1024 * 1024 * 1024)
-            raise ValueError(f"File size exceeds maximum allowed limit of {max_gb} GB.")
-
-        if not isinstance(chunk_size, int) or chunk_size <= 0:
+            raise ValueError("File size exceeds maximum allowed limit.")
+        if isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or chunk_size <= 0:
             raise ValueError("Chunk size must be a positive integer.")
-
-        expected_total_chunks = math.ceil(size / chunk_size)
-        if total_chunks != expected_total_chunks:
-            raise ValueError(
-                f"totalChunks ({total_chunks}) does not match expected chunk count ({expected_total_chunks}) "
-                f"for size {size} and chunkSize {chunk_size}."
-            )
-
-        if not file_sha256 or not isinstance(file_sha256, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", file_sha256):
+        if total_chunks != math.ceil(size / chunk_size):
+            raise ValueError(f"totalChunks ({total_chunks}) does not match expected chunk count ({math.ceil(size / chunk_size)}) for size {size} and chunkSize {chunk_size}.")
+        if file_sha256 and (not isinstance(file_sha256, str) or not SHA_PATTERN.fullmatch(file_sha256)):
             raise ValueError("fileSha256 must be a valid 64-character hexadecimal SHA-256 string.")
+        if storage_mode == "s3":
+            if total_chunks > 10000:
+                raise ValueError("S3 multipart uploads support at most 10,000 parts; increase chunkSize.")
+            if total_chunks > 1 and chunk_size < 5 * 1024 * 1024:
+                raise ValueError("S3 multipart parts must be at least 5 MiB except the last part.")
+            if chunk_size > 5 * 1024 * 1024 * 1024:
+                raise ValueError("S3 multipart parts cannot exceed 5 GiB.")
 
     @classmethod
-    def create(cls, file_name, size, chunk_size=DEFAULT_CHUNK_SIZE, total_chunks=None, file_sha256="", uploads_dir=None, files_dir=None):
-        """Creates a new upload session, initial folders, and meta.json."""
-        if total_chunks is None:
+    def create(cls, file_name, size, chunk_size=DEFAULT_CHUNK_SIZE, total_chunks=None, file_sha256="", uploads_dir=None, files_dir=None, chaos_profile=None, encrypted=False, storage=None):
+        backend = storage or get_storage_backend(uploads_dir, files_dir)
+        if total_chunks is None and isinstance(size, int) and isinstance(chunk_size, int) and chunk_size > 0:
             total_chunks = math.ceil(size / chunk_size)
-
-        cls.validate_creation_params(file_name, size, chunk_size, total_chunks, file_sha256)
-
-        upload_id = f"u_{uuid.uuid4().hex[:8]}"
-        now_str = datetime.now(timezone.utc).isoformat()
-
-        safe_name = secure_filename(file_name) or "uploaded_file"
-
+        cls.validate_creation_params(file_name, size, chunk_size, total_chunks, file_sha256, backend.name)
+        if not isinstance(encrypted, bool):
+            raise ValueError("encrypted must be a boolean.")
+        chaos = validate_chaos_profile(chaos_profile)
+        token = secrets.token_urlsafe(32)
+        now = utcnow()
         meta = {
-            "uploadId": upload_id,
-            "fileName": safe_name,
-            "originalFileName": file_name,
-            "size": size,
-            "chunkSize": chunk_size,
-            "totalChunks": total_chunks,
-            "fileSha256": file_sha256.lower(),
-            "received": [],
-            "status": "uploading",
-            "createdAt": now_str,
-            "updatedAt": now_str,
+            "uploadId": f"u_{uuid.uuid4().hex}", "fileName": secure_filename(file_name) or "uploaded_file",
+            "originalFileName": file_name, "size": size, "chunkSize": chunk_size,
+            "totalChunks": total_chunks, "fileSha256": file_sha256.lower() if file_sha256 else "",
+            "received": [], "status": "uploading", "createdAt": now, "updatedAt": now,
+            "uploadTokenHash": hashlib.sha256(token.encode()).hexdigest(),
+            "chaosProfile": chaos, "chaosKilled": False,
+            "encrypted": encrypted,
+            "share": None,
         }
-
-        up_dir = Path(uploads_dir) if uploads_dir else UPLOADS_DIR
-        f_dir = Path(files_dir) if files_dir else FILES_DIR
-
-        session = cls(meta, uploads_dir=up_dir, files_dir=f_dir)
-        session.chunks_dir.mkdir(parents=True, exist_ok=True)
-        session.files_dir.mkdir(parents=True, exist_ok=True)
-        session.save_meta()
-
+        backend.create(meta)
+        session = cls(meta, storage=backend)
+        session.created_upload_token = token
         return session
 
     @classmethod
-    def get(cls, upload_id, uploads_dir=None, files_dir=None):
-        """Retrieve existing upload session by ID."""
-        up_dir = Path(uploads_dir) if uploads_dir else UPLOADS_DIR
-        f_dir = Path(files_dir) if files_dir else FILES_DIR
-        meta_file = up_dir / upload_id / "meta.json"
-
-        if not meta_file.exists():
+    def get(cls, upload_id, uploads_dir=None, files_dir=None, storage=None):
+        if not valid_upload_id(upload_id):
             return None
+        backend = storage or get_storage_backend(uploads_dir, files_dir)
+        meta = backend.get(upload_id)
+        return cls(meta, storage=backend) if meta else None
 
-        try:
-            with open(meta_file, "r", encoding="utf-8") as f:
-                meta = json.load(f)
-            session = cls(meta, uploads_dir=up_dir, files_dir=f_dir)
-            session.sync_received_chunks()
-            return session
-        except Exception:
-            return None
+    def verify_upload_token(self, token):
+        if not token or not isinstance(token, str):
+            return False
+        expected = self.meta.get("uploadTokenHash")
+        return bool(expected) and hmac.compare_digest(hashlib.sha256(token.encode()).hexdigest(), expected)
 
-    def chunk_file_path(self, index):
-        """Standardized naming for chunk files: 000000.part"""
-        return self.chunks_dir / f"{index:06d}.part"
+    def save_meta(self):
+        snapshot = dict(self.meta)
+        saved = self.storage.mutate(self.upload_id, lambda current: current.update(snapshot))
+        if saved:
+            self.meta = saved
 
     def sync_received_chunks(self):
-        """Ensure received chunk list reflects actual files on disk."""
-        if not self.chunks_dir.exists():
-            disk_chunks = []
-        else:
-            disk_chunks = []
-            for item in self.chunks_dir.glob("*.part"):
-                stem = item.stem
-                if stem.isdigit():
-                    disk_chunks.append(int(stem))
-        disk_chunks.sort()
-        if self.meta.get("received") != disk_chunks:
-            self.meta["received"] = disk_chunks
-            self.save_meta()
-        return disk_chunks
+        received = self.storage.received(self.meta)
+        self.meta["received"] = received
+        return received
 
-    def save_chunk(self, index, chunk_bytes, expected_sha256=None):
-        """
-        Idempotently saves a chunk:
-        - Validates chunk index and length
-        - Checks per-chunk SHA-256 (if header provided)
-        - Writes atomically
-        - Updates received index in metadata
-        """
-        if self.status == "complete":
-            raise ValueError("Upload session is already complete.")
-
-        if not isinstance(index, int) or index < 0 or index >= self.total_chunks:
+    def _validate_index(self, index):
+        if isinstance(index, bool) or not isinstance(index, int) or index < 0 or index >= self.total_chunks:
             raise IndexError(f"Chunk index {index} out of bounds (0 to {self.total_chunks - 1}).")
 
-        # Determine expected chunk length
-        is_last = (index == self.total_chunks - 1)
-        if not is_last:
-            expected_len = self.chunk_size
-        else:
-            expected_len = self.size - (self.total_chunks - 1) * self.chunk_size
+    def _expected_chunk_size(self, index):
+        return min(self.chunk_size, self.size - index * self.chunk_size)
 
-        if len(chunk_bytes) != expected_len:
-            raise ValueError(
-                f"Invalid chunk size for chunk {index}: received {len(chunk_bytes)} bytes, "
-                f"expected {expected_len} bytes."
-            )
-
-        # Calculate chunk SHA-256
-        actual_chunk_sha = hashlib.sha256(chunk_bytes).hexdigest()
-        if expected_sha256:
-            if actual_chunk_sha.lower() != expected_sha256.lower().strip():
-                raise ValueError(
-                    f"Chunk SHA-256 mismatch for chunk {index}: "
-                    f"expected {expected_sha256}, got {actual_chunk_sha}"
-                )
-
-        # Idempotent write: write to temp file then replace
-        dest_path = self.chunk_file_path(index)
-        temp_path = self.chunks_dir / f"{index:06d}.part.tmp"
-        with open(temp_path, "wb") as f:
-            f.write(chunk_bytes)
-        temp_path.replace(dest_path)
-
-        # Record in received list
-        if index not in self.meta["received"]:
-            self.meta["received"].append(index)
-            self.meta["received"].sort()
-            self.save_meta()
-
+    def save_chunk(self, index, chunk_bytes, expected_sha256=None):
+        self._validate_index(index)
+        if self.status == "complete":
+            raise ValueError("Upload session is already complete.")
+        if len(chunk_bytes) != self._expected_chunk_size(index):
+            raise ValueError(f"Invalid chunk size for chunk {index}: received {len(chunk_bytes)} bytes, expected {self._expected_chunk_size(index)} bytes.")
+        actual = hashlib.sha256(chunk_bytes).hexdigest()
+        if expected_sha256 and (not isinstance(expected_sha256, str) or actual != expected_sha256.lower().strip()):
+            raise ValueError(f"Chunk SHA-256 mismatch for chunk {index}: expected {expected_sha256}, got {actual}")
+        self.meta = self.storage.save_chunk(self.meta, index, chunk_bytes, actual)
         return True
 
-    def complete(self):
-        """
-        Finalizes upload:
-        - Verifies all chunks from 0 to totalChunks-1 exist
-        - Merges chunks in strict sequential order
-        - Verifies merged whole-file SHA-256 against expected fileSha256
-        - Updates status to 'complete' or 'checksum_failed'
-        """
-        self.sync_received_chunks()
+    def presign_chunk(self, index, expected_sha256):
+        self._validate_index(index)
+        if not isinstance(expected_sha256, str) or not SHA_PATTERN.fullmatch(expected_sha256):
+            raise ValueError("sha256 must be a valid 64-character hexadecimal SHA-256 string.")
+        return self.storage.presign(self.meta, index, expected_sha256.lower())
 
-        # Check all chunks are present
-        received_set = set(self.meta["received"])
-        missing = [i for i in range(self.total_chunks) if i not in received_set]
-        if missing:
-            raise ValueError(f"Cannot complete upload: missing chunks {missing[:10]}...")
+    def complete(self, file_sha256=None):
+        if file_sha256 and (not isinstance(file_sha256, str) or not SHA_PATTERN.fullmatch(file_sha256)):
+            raise ValueError("fileSha256 must be a valid 64-character hexadecimal SHA-256 string.")
+        expected = (file_sha256 or self.file_sha256 or "").lower()
+        if not expected:
+            raise ValueError("fileSha256 is required to complete the upload.")
+        if self.file_sha256 and expected != self.file_sha256:
+            raise ValueError("fileSha256 does not match the hash declared at upload creation.")
+        self.meta, outcome = self.storage.complete(self.meta, expected)
+        return outcome
 
-        self.files_dir.mkdir(parents=True, exist_ok=True)
-        dest_file = self.merged_file_path
-        temp_dest = dest_file.with_suffix(".tmp")
+    @property
+    def chaos_profile(self):
+        return {**DEFAULT_CHAOS, **self.meta.get("chaosProfile", {})}
 
-        # Merge in order and compute SHA-256 in stream
-        hasher = hashlib.sha256()
-        with open(temp_dest, "wb") as outfile:
-            for i in range(self.total_chunks):
-                chunk_file = self.chunk_file_path(i)
-                if not chunk_file.exists():
-                    if temp_dest.exists():
-                        temp_dest.unlink()
-                    raise FileNotFoundError(f"Chunk file missing on disk: {chunk_file}")
-                with open(chunk_file, "rb") as infile:
-                    while True:
-                        block = infile.read(64 * 1024)
-                        if not block:
-                            break
-                        outfile.write(block)
-                        hasher.update(block)
+    def set_chaos_profile(self, profile):
+        updated = validate_chaos_profile(profile)
+        def change(current):
+            current["chaosProfile"] = updated
+            current["chaosKilled"] = False
+        self.meta = self.storage.mutate(self.upload_id, change)
+        return updated
 
-        merged_sha256 = hasher.hexdigest().lower()
+    def claim_chaos_kill(self, index):
+        if not self.chaos_profile["killAtPercent"]:
+            return False
+        claimed = False
+        def change(current):
+            nonlocal claimed
+            claimed = False
+            threshold = current.get("chaosProfile", {}).get("killAtPercent", 0)
+            progress = int(((index + 1) / current["totalChunks"]) * 100)
+            if threshold and progress >= threshold and not current.get("chaosKilled"):
+                current["chaosKilled"] = True
+                claimed = True
+        self.meta = self.storage.mutate(self.upload_id, change)
+        return claimed
 
-        # Compare checksums
-        if merged_sha256 == self.file_sha256.lower():
-            temp_dest.replace(dest_file)
-            self.meta["status"] = "complete"
-            self.meta["mergedSha256"] = merged_sha256
-            self.meta["completedAt"] = datetime.now(timezone.utc).isoformat()
-            self.save_meta()
-            return {
-                "status": "complete",
-                "sha256": merged_sha256,
-                "filePath": str(dest_file),
-            }
-        else:
-            # Checksum failure
-            if temp_dest.exists():
-                temp_dest.unlink()
-            self.meta["status"] = "checksum_failed"
-            self.meta["mergedSha256"] = merged_sha256
-            self.save_meta()
-            return {
-                "status": "checksum_failed",
-                "expectedSha256": self.file_sha256.lower(),
-                "actualSha256": merged_sha256,
-            }
+    def create_share(self, expires_in_seconds=None, max_downloads=None):
+        if self.status != "complete":
+            raise ValueError("Upload must be complete before sharing.")
+        if expires_in_seconds is not None and (isinstance(expires_in_seconds, bool) or not isinstance(expires_in_seconds, int) or expires_in_seconds < 60 or expires_in_seconds > 365 * 86400):
+            raise ValueError("expiresInSeconds must be between 60 and 31,536,000.")
+        if max_downloads is not None and (isinstance(max_downloads, bool) or not isinstance(max_downloads, int) or max_downloads < 1 or max_downloads > 1000000):
+            raise ValueError("maxDownloads must be between 1 and 1,000,000.")
+        token = secrets.token_urlsafe(32)
+        expiry = (datetime.now(timezone.utc) + timedelta(seconds=expires_in_seconds)).isoformat() if expires_in_seconds else None
+        def change(current):
+            if current.get("status") != "complete":
+                raise ValueError("Upload must be complete before sharing.")
+            current["share"] = {"token": token, "expiresAt": expiry, "maxDownloads": max_downloads, "downloads": 0}
+        self.meta = self.storage.mutate(self.upload_id, change)
+        return self.share_info()
 
-    @classmethod
-    def list_all(cls, uploads_dir=None, files_dir=None):
-        """List all upload sessions for Admin view (S3)."""
-        up_dir = Path(uploads_dir) if uploads_dir else UPLOADS_DIR
-        f_dir = Path(files_dir) if files_dir else FILES_DIR
+    def ensure_share(self):
+        if self.meta.get("share"):
+            return self.share_info()
+        token = secrets.token_urlsafe(32)
+        def change(current):
+            if current.get("status") != "complete":
+                raise ValueError("Upload must be complete before sharing.")
+            if not current.get("share"):
+                current["share"] = {"token": token, "expiresAt": None, "maxDownloads": None, "downloads": 0}
+        self.meta = self.storage.mutate(self.upload_id, change)
+        return self.share_info()
 
-        if not up_dir.exists():
-            return []
+    def share_info(self):
+        share = self.meta.get("share") or {}
+        token = share.get("token")
+        return {"shareToken": token, "downloadUrl": f"/api/files/{self.upload_id}?token={token}" if token else None,
+                "expiresAt": share.get("expiresAt"), "maxDownloads": share.get("maxDownloads"), "downloads": share.get("downloads", 0)}
 
-        results = []
-        for session_folder in up_dir.iterdir():
-            if session_folder.is_dir():
-                meta_file = session_folder / "meta.json"
-                if meta_file.exists():
-                    try:
-                        with open(meta_file, "r", encoding="utf-8") as f:
-                            meta = json.load(f)
-                        # Check disk size of this upload
-                        disk_bytes = 0
-                        for path in session_folder.rglob("*"):
-                            if path.is_file():
-                                disk_bytes += path.stat().st_size
-                        meta["storageUsed"] = disk_bytes
-                        results.append(meta)
-                    except Exception:
-                        continue
-
-        # Sort by createdAt descending
-        results.sort(key=lambda x: x.get("createdAt", ""), reverse=True)
-        return results
-
-    @classmethod
-    def delete(cls, upload_id, uploads_dir=None, files_dir=None):
-        """Deletes upload session directory and any merged file."""
-        up_dir = Path(uploads_dir) if uploads_dir else UPLOADS_DIR
-        f_dir = Path(files_dir) if files_dir else FILES_DIR
-
-        session_folder = up_dir / upload_id
-        deleted = False
-
-        if session_folder.exists():
-            shutil.rmtree(session_folder)
-            deleted = True
-
-        # Check and remove merged file if present
-        if f_dir.exists():
-            for item in f_dir.glob(f"{upload_id}_*"):
-                try:
-                    item.unlink()
-                    deleted = True
-                except Exception:
-                    pass
-
-        return deleted
+    def authorize_download(self, token):
+        snapshot = self.meta.get("share") or {}
+        if not token or not snapshot.get("token") or not hmac.compare_digest(token, snapshot["token"]):
+            return False
+        allowed = False
+        def change(current):
+            nonlocal allowed
+            allowed = False
+            share = current.get("share")
+            if current.get("status") != "complete" or not share or not token:
+                return
+            if not hmac.compare_digest(token, share["token"]):
+                return
+            expiry = share.get("expiresAt")
+            if expiry and datetime.fromisoformat(expiry) <= datetime.now(timezone.utc):
+                return
+            maximum = share.get("maxDownloads")
+            if maximum is not None and share.get("downloads", 0) >= maximum:
+                return
+            share["downloads"] = share.get("downloads", 0) + 1
+            allowed = True
+        self.meta = self.storage.mutate(self.upload_id, change)
+        return allowed
 
     @classmethod
-    def get_storage_summary(cls, uploads_dir=None, files_dir=None):
-        """Calculate total storage used across uploads and merged files."""
-        up_dir = Path(uploads_dir) if uploads_dir else UPLOADS_DIR
-        f_dir = Path(files_dir) if files_dir else FILES_DIR
+    def list_all(cls, uploads_dir=None, files_dir=None, storage=None):
+        return (storage or get_storage_backend(uploads_dir, files_dir)).list_all()
 
-        total_bytes = 0
-        file_count = 0
+    @classmethod
+    def delete(cls, upload_id, uploads_dir=None, files_dir=None, storage=None):
+        if not valid_upload_id(upload_id):
+            return False
+        return (storage or get_storage_backend(uploads_dir, files_dir)).delete(upload_id)
 
-        for d in [up_dir, f_dir]:
-            if d.exists():
-                for item in d.rglob("*"):
-                    if item.is_file():
-                        total_bytes += item.stat().st_size
-                        file_count += 1
-
-        return {
-            "totalBytes": total_bytes,
-            "totalMB": round(total_bytes / (1024 * 1024), 2),
-            "fileCount": file_count,
-        }
+    @classmethod
+    def get_storage_summary(cls, uploads_dir=None, files_dir=None, storage=None):
+        return (storage or get_storage_backend(uploads_dir, files_dir)).summary()

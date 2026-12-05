@@ -1,9 +1,8 @@
 /**
  * hash.js
  * Cryptographic utility functions:
- * - Uses Web Crypto API (crypto.subtle.digest) for per-chunk and small-file hashing.
- * - Uses an incremental FIPS 180-4 StreamingSha256 hasher over 4 MB File.slice()
- *   reads for large files (up to 10 GB) so browser memory stays under ~8 MB.
+ * Hashing runs in a dedicated worker when supported. The local functions remain
+ * available for workers, older browsers, and unit tests.
  */
 
 const SHA256_K = new Uint32Array([
@@ -156,7 +155,7 @@ async function computeChunkSha256(chunkData) {
     throw new Error('Unsupported chunk data format for hashing');
   }
 
-  const hashBuffer = await window.crypto.subtle.digest('SHA-256', arrayBuffer);
+  const hashBuffer = await globalThis.crypto.subtle.digest('SHA-256', arrayBuffer);
   return bufferToHex(hashBuffer);
 }
 
@@ -170,12 +169,12 @@ async function computeChunkSha256(chunkData) {
  * @param {function(number):void} onProgress - Callback with percentage (0-100)
  * @returns {Promise<string>} 64-character hex string
  */
-async function computeFileSha256(file, onProgress = null) {
+async function computeFileSha256(file, onProgress = null, isCancelled = () => false) {
   if (file.size <= 32 * 1024 * 1024) {
     if (onProgress) onProgress(10);
     const fullBuffer = await file.arrayBuffer();
     if (onProgress) onProgress(70);
-    const digest = await window.crypto.subtle.digest('SHA-256', fullBuffer);
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', fullBuffer);
     if (onProgress) onProgress(100);
     return bufferToHex(digest);
   }
@@ -187,6 +186,7 @@ async function computeFileSha256(file, onProgress = null) {
   if (onProgress) onProgress(0);
 
   while (offset < file.size) {
+    if (isCancelled()) throw new DOMException('Hash cancelled', 'AbortError');
     const end = Math.min(offset + SLICE_SIZE, file.size);
     const sliceBuffer = await file.slice(offset, end).arrayBuffer();
     hasher.update(new Uint8Array(sliceBuffer));
@@ -204,11 +204,136 @@ async function computeFileSha256(file, onProgress = null) {
   return hex;
 }
 
-if (typeof window !== 'undefined') {
-  window.HashUtil = {
-    computeChunkSha256,
-    computeFileSha256,
-    bufferToHex,
-    StreamingSha256
-  };
+async function encryptChunkLocal(blob, index, keyBytes, ivPrefix) {
+  const key = await globalThis.crypto.subtle.importKey('raw', keyBytes, 'AES-GCM', false, ['encrypt']);
+  const iv = new Uint8Array(12);
+  iv.set(ivPrefix, 0);
+  new DataView(iv.buffer).setUint32(8, index, false);
+  const plaintext = await blob.arrayBuffer();
+  const ciphertext = new Uint8Array(await globalThis.crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext));
+  const bytes = new Uint8Array(12 + ciphertext.byteLength);
+  bytes.set(iv, 0);
+  bytes.set(ciphertext, 12);
+  const sha256 = await computeChunkSha256(bytes.buffer);
+  return { bytes, sha256 };
 }
+
+async function computeEncryptedFileSha256Local(file, plainChunkSize, keyBytes, ivPrefix, onProgress = null, isCancelled = () => false) {
+  const hasher = new StreamingSha256();
+  const totalChunks = Math.ceil(file.size / plainChunkSize);
+  for (let index = 0; index < totalChunks; index++) {
+    if (isCancelled()) throw new DOMException('Hash cancelled', 'AbortError');
+    const start = index * plainChunkSize;
+    const encrypted = await encryptChunkLocal(file.slice(start, Math.min(file.size, start + plainChunkSize)), index, keyBytes, ivPrefix);
+    hasher.update(encrypted.bytes);
+    onProgress?.(Math.round((index + 1) / totalChunks * 100));
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  return hasher.digestHex();
+}
+
+class HashWorkerClient {
+  constructor() {
+    this.nextId = 1;
+    this.workers = new Map();
+    this.pending = new Map();
+  }
+
+  worker(kind) {
+    if (this.workers.has(kind)) return this.workers.get(kind);
+    const worker = new Worker('/static/js/hash.worker.js');
+    worker.onmessage = ({ data }) => {
+      const task = this.pending.get(data.id);
+      if (!task) return;
+      if (data.type === 'progress') {
+        task.onProgress?.(data.percent);
+        return;
+      }
+      this.pending.delete(data.id);
+      task.signal?.removeEventListener('abort', task.abort);
+      if (data.type === 'error') task.reject(new Error(data.message));
+      else task.resolve(data.value === undefined ? data.hash : data.value);
+    };
+    worker.onerror = (event) => {
+      for (const [id, task] of this.pending) {
+        if (task.kind !== kind) continue;
+        this.pending.delete(id);
+        task.signal?.removeEventListener('abort', task.abort);
+        task.reject(new Error(event.message || 'Hash worker failed'));
+      }
+      worker.terminate();
+      this.workers.delete(kind);
+    };
+    this.workers.set(kind, worker);
+    return worker;
+  }
+
+  run(kind, blob, onProgress, signal, extra = {}) {
+    if (signal?.aborted) return Promise.reject(new DOMException('Hash cancelled', 'AbortError'));
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      const abort = () => {
+        this.pending.delete(id);
+        reject(new DOMException('Hash cancelled', 'AbortError'));
+        this.workers.get(kind === 'encrypted-file' ? 'file' : (kind === 'encrypt-chunk' ? 'chunk' : kind))
+          ?.postMessage({ id, kind: 'cancel' });
+      };
+      const workerKind = kind === 'encrypted-file' ? 'file' : (kind === 'encrypt-chunk' ? 'chunk' : kind);
+      this.pending.set(id, { kind: workerKind, resolve, reject, onProgress, signal, abort });
+      signal?.addEventListener('abort', abort, { once: true });
+      try {
+        this.worker(workerKind).postMessage({ id, kind, blob, ...extra });
+      } catch (error) {
+        this.pending.delete(id);
+        signal?.removeEventListener('abort', abort);
+        reject(error);
+      }
+    });
+  }
+}
+
+const hashWorkerClient = typeof document !== 'undefined' && typeof Worker === 'function'
+  ? new HashWorkerClient() : null;
+
+globalThis.HashUtil = {
+  async computeChunkSha256(blob, signal) {
+    if (hashWorkerClient) {
+      try { return await hashWorkerClient.run('chunk', blob, null, signal); }
+      catch (error) { if (error.name === 'AbortError') throw error; }
+    }
+    if (signal?.aborted) throw new DOMException('Hash cancelled', 'AbortError');
+    return computeChunkSha256(blob);
+  },
+  async computeFileSha256(file, onProgress, signal) {
+    if (hashWorkerClient) {
+      try { return await hashWorkerClient.run('file', file, onProgress, signal); }
+      catch (error) { if (error.name === 'AbortError') throw error; }
+    }
+    if (signal?.aborted) throw new DOMException('Hash cancelled', 'AbortError');
+    return computeFileSha256(file, onProgress);
+  },
+  async encryptChunk(blob, index, keyBytes, ivPrefix, signal) {
+    if (hashWorkerClient) {
+      try {
+        const value = await hashWorkerClient.run('encrypt-chunk', blob, null, signal, { index, keyBytes, ivPrefix });
+        return { bytes: new Uint8Array(value.buffer), sha256: value.sha256 };
+      } catch (error) { if (error.name === 'AbortError') throw error; }
+    }
+    if (signal?.aborted) throw new DOMException('Encryption cancelled', 'AbortError');
+    return encryptChunkLocal(blob, index, keyBytes, ivPrefix);
+  },
+  async computeEncryptedFileSha256(file, plainChunkSize, keyBytes, ivPrefix, onProgress, signal) {
+    if (hashWorkerClient) {
+      try { return await hashWorkerClient.run('encrypted-file', file, onProgress, signal, { plainChunkSize, keyBytes, ivPrefix }); }
+      catch (error) { if (error.name === 'AbortError') throw error; }
+    }
+    if (signal?.aborted) throw new DOMException('Encryption cancelled', 'AbortError');
+    return computeEncryptedFileSha256Local(file, plainChunkSize, keyBytes, ivPrefix, onProgress);
+  },
+  computeChunkSha256Local: computeChunkSha256,
+  computeFileSha256Local: computeFileSha256,
+  encryptChunkLocal,
+  computeEncryptedFileSha256Local,
+  bufferToHex,
+  StreamingSha256
+};

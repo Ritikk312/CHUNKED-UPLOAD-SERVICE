@@ -1,0 +1,12 @@
+{
+  "name": "chunked-upload-platform",
+  "private": true,
+  "version": "2.0.0",
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "playwright": "1.62.1"
+  }
+}

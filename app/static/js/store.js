@@ -11,6 +11,16 @@ const STORAGE_KEYS = {
   SESSION: 'up_session'
 };
 
+function openUploadHandleDb() {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  return new Promise(resolve => {
+    const request = indexedDB.open('upload-platform', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('file-handles');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => resolve(null);
+  });
+}
+
 const StorageService = {
   /**
    * Returns base URL of Python backend API.
@@ -48,7 +58,64 @@ const StorageService = {
    */
   getFileFingerprint(file) {
     if (!file) return '';
-    return `${file.name}_${file.size}_${file.lastModified}`;
+    return `${file.webkitRelativePath || file.name}_${file.size}_${file.lastModified}`;
+  },
+
+  compareFileFingerprint(expected, file) {
+    const differences = [];
+    if ((expected.relativePath || expected.fileName) !== (file.webkitRelativePath || file.name)) differences.push('filename or path');
+    if (Number(expected.size) !== file.size) differences.push('size');
+    if (Number(expected.lastModified) !== file.lastModified) differences.push('last modified time');
+    return { matches: differences.length === 0, differences };
+  },
+
+  getTransferProfile(mode) {
+    try {
+      const settings = JSON.parse(localStorage.getItem(STORAGE_KEYS.SETTINGS) || '{}');
+      return settings.transferProfiles?.[mode] || null;
+    } catch (_) { return null; }
+  },
+
+  recordTransferProfile(mode, bytesPerSecond) {
+    if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return;
+    try {
+      const settings = JSON.parse(localStorage.getItem(STORAGE_KEYS.SETTINGS) || '{}');
+      settings.transferProfiles ||= {};
+      const previous = settings.transferProfiles[mode]?.bytesPerSecond;
+      settings.transferProfiles[mode] = {
+        bytesPerSecond: Math.round(previous ? previous * 0.6 + bytesPerSecond * 0.4 : bytesPerSecond),
+        updatedAt: Date.now()
+      };
+      localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(settings));
+    } catch (_) { /* Storage quota or private mode: adaptive size uses defaults. */ }
+  },
+
+  async saveFileHandle(fingerprint, handle) {
+    const db = await openUploadHandleDb();
+    if (!db) return false;
+    return new Promise(resolve => {
+      const tx = db.transaction('file-handles', 'readwrite');
+      tx.objectStore('file-handles').put(handle, fingerprint);
+      tx.oncomplete = () => { db.close(); resolve(true); };
+      tx.onerror = () => { db.close(); resolve(false); };
+    });
+  },
+
+  async getAuthorizedFile(fingerprint) {
+    const db = await openUploadHandleDb();
+    if (!db) return null;
+    const handle = await new Promise(resolve => {
+      const tx = db.transaction('file-handles', 'readonly');
+      const request = tx.objectStore('file-handles').get(fingerprint);
+      request.onsuccess = () => resolve(request.result || null);
+      request.onerror = () => resolve(null);
+    });
+    db.close();
+    if (!handle) return null;
+    try {
+      if ((await handle.queryPermission({ mode: 'read' })) !== 'granted') return null;
+      return await handle.getFile();
+    } catch (_) { return null; }
   },
 
   /**
