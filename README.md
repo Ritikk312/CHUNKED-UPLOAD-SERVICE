@@ -34,6 +34,7 @@ Copy .env.example into your deployment environment and set secrets there. The ex
 | --- | --- | --- | --- |
 | Local disk | local, the default | UPLOAD_STORAGE_DIR/uploads and /files | A durable VM, Docker volume, or local development |
 | S3 compatible | s3 | Browser PUTs go directly to S3, R2, or a compatible MinIO bucket | Serverless API plus a long-lived verification worker |
+| Vercel Blob | blob, selected automatically on Vercel when a Blob store is connected | Private Blob objects for sessions, chunks, and completed files | Vercel serverless API |
 
 For S3 mode set S3_BUCKET, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY. Set S3_ENDPOINT for R2 or MinIO; AWS S3 can use its normal endpoint. S3_REGION defaults to us-east-1; use auto for R2. S3_PREFIX defaults to chunked-upload, and S3_ADDRESSING_STYLE defaults to auto. The bucket must remain private. The object store must support conditional PutObject writes and SHA-256 checksummed multipart parts. Current AWS S3 and Cloudflare R2 do; test the chosen MinIO version before deployment.
 
@@ -57,7 +58,7 @@ S3 multipart SHA-256 is a composite checksum, not the SHA-256 of the complete by
 
 The worker polls and leases pending sessions, recovers ambiguous multipart completion, verifies the file, and cleans abandoned uploads after UPLOAD_SESSION_TTL_HOURS (default 168). On Vercel, deferred mode is the default. Run the worker on a durable host with the same bucket credentials; without it, large uploads remain in verifying. Set S3_WORKER_POLL_SECONDS to change its polling interval.
 
-Vercel Blob uses a separate SDK and token exchange. It is not an S3 compatible endpoint and is not supported by STORAGE_DRIVER=s3.
+For Vercel Blob, create a private Blob store in the Vercel project and connect it to the Production and Preview environments. Vercel sets BLOB_READ_WRITE_TOKEN automatically; leave STORAGE_DRIVER unset or set it to blob. The browser sends proxy chunks of at most 4 MiB on Vercel. Files are assembled and verified in a function request, so large uploads may need S3 and its verification worker instead. Blob session metadata uses last-writer-wins updates; simultaneous share rotations or download-limit requests are not guaranteed to be serialized across functions.
 
 ## Security model
 
