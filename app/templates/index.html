@@ -1,515 +1,59 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>ChunkUpload · Resumable Chunked Upload Service (PST_AD_149)</title>
-  <!-- Google Fonts: Inter & JetBrains Mono -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <!-- Bootstrap 5 CSS -->
-  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-  <!-- Custom Styling -->
-  <link rel="stylesheet" href="/static/css/style.css">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b1020"><meta name="description" content="Verified, resumable file transfers with live protocol visibility">
+<title>ChunkUpload — Reliable file transfers</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<script>document.documentElement.dataset.theme=localStorage.getItem('chunkupload-theme')||localStorage.getItem('relay-theme')||'dark';</script>
+<link rel="stylesheet" href="/static/css/style.css"><link rel="stylesheet" href="/static/css/dashboard.css">
 </head>
 <body>
-
-  <!-- Top Navigation Bar -->
-  <header class="app-header sticky-top">
-    <nav class="navbar navbar-expand-lg navbar-light">
-      <div class="container-fluid app-container px-3 px-lg-4">
-        <a class="navbar-brand d-flex align-items-center gap-2 me-2" href="#" onclick="App.showScreen('upload'); return false;">
-          <span class="brand-mark" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
-              <polyline points="3.29 7 12 12 20.71 7"/>
-              <line x1="12" y1="22" x2="12" y2="12"/>
-            </svg>
-          </span>
-          <span class="navbar-brand-title">ChunkUpload</span>
-          <span class="badge badge-brand-tag">OJT Demo</span>
-        </a>
-
-        <button class="navbar-toggler border-0 shadow-none" type="button" data-bs-toggle="collapse" data-bs-target="#navbarContent" aria-controls="navbarContent" aria-expanded="false" aria-label="Toggle navigation">
-          <span class="navbar-toggler-icon"></span>
-        </button>
-
-        <div class="collapse navbar-collapse" id="navbarContent">
-          <ul class="navbar-nav me-auto mb-2 mb-lg-0 ms-lg-2 gap-1">
-            <li class="nav-item">
-              <a class="nav-link active" id="nav-upload" href="#" onclick="App.showScreen('upload'); return false;">
-                <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-                <span>Upload</span>
-                <span class="nav-code d-none d-xxl-inline-block">S1</span>
-              </a>
-            </li>
-            <li class="nav-item">
-              <a class="nav-link" id="nav-my-uploads" href="#" onclick="App.showScreen('my-uploads'); return false;">
-                <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-                <span>My Uploads</span>
-                <span class="nav-code d-none d-xxl-inline-block">S2</span>
-              </a>
-            </li>
-            <li class="nav-item">
-              <a class="nav-link" id="nav-all-uploads" href="#" onclick="App.showScreen('all-uploads'); return false;">
-                <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
-                <span>All Uploads</span>
-                <span class="nav-code d-none d-xxl-inline-block">S3</span>
-                <span class="badge badge-admin-tag">Admin</span>
-              </a>
-            </li>
-            <li class="nav-item">
-              <a class="nav-link" id="nav-test-lab" href="#" onclick="App.showScreen('test-lab'); return false;">
-                <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6"/><path d="M10 3v6l-5 8.5A2 2 0 0 0 6.7 20h10.6a2 2 0 0 0 1.7-2.5L14 9V3"/></svg>
-                <span>Test Lab</span>
-                <span class="nav-code d-none d-xxl-inline-block">S4</span>
-                <span class="badge badge-admin-tag">Admin</span>
-              </a>
-            </li>
-          </ul>
-
-          <!-- Role Switcher & Project Info -->
-          <div class="nav-utilities d-flex align-items-center gap-2 mt-2 mt-lg-0 flex-shrink-0">
-            <div class="role-segmented" role="group" aria-label="User role selector">
-              <span class="role-label">Role</span>
-              <button type="button" class="btn-segment active" data-role="uploader" onclick="App.handleRoleChange('uploader')">Student</button>
-              <button type="button" class="btn-segment" data-role="admin" onclick="App.handleRoleChange('admin')">Admin</button>
-              <select class="d-none" id="role-select" aria-hidden="true" tabindex="-1" onchange="App.handleRoleChange(this.value)">
-                <option value="uploader">Student Uploader</option>
-                <option value="admin">Platform Admin</option>
-              </select>
-            </div>
-            <button type="button" class="btn btn-sm btn-outline-secondary btn-compact" data-bs-toggle="modal" data-bs-target="#aboutModal" title="About this Project">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="me-1" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-              <span>Info</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </nav>
-  </header>
-
-  <!-- Main Container -->
-  <main class="container-fluid app-container px-3 px-lg-4 py-4" id="main-content">
-
-    <!-- Global Alert / Unfinished Upload Banner -->
-    <div id="unfinished-banner" class="alert alert-warning alert-dismissible d-none align-items-center shadow-sm mb-4 app-banner" role="alert">
-      <div class="d-flex align-items-center flex-grow-1 flex-wrap gap-2">
-        <span class="banner-icon text-warning-emphasis" aria-hidden="true">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-        </span>
-        <span id="unfinished-banner-text" class="fw-medium">You have an unfinished upload. Choose the same file to continue.</span>
-        <button type="button" class="btn btn-sm btn-warning btn-compact ms-auto" id="btn-banner-resume" onclick="App.promptResumeUnfinished()">
-          Resume Upload
-        </button>
-      </div>
-      <button type="button" class="btn-close" aria-label="Dismiss banner" onclick="document.getElementById('unfinished-banner').classList.add('d-none')"></button>
-    </div>
-
-    <!-- SCREEN 1: UPLOAD (S1) -->
-    <section id="screen-upload" class="app-screen">
-      <div class="row g-4 align-items-stretch">
-        <!-- Left Column: File Picker & Controls (5 cols on laptop) -->
-        <div class="col-12 col-lg-5">
-          <div class="card app-card h-100">
-            <div class="card-body p-4 d-flex flex-column">
-              <div class="d-flex justify-content-between align-items-center mb-3">
-                <div>
-                  <h1 class="card-title h5 mb-1">Select File to Upload</h1>
-                  <p class="text-muted small mb-0">Resumable 2 MB chunk streaming with integrity checks</p>
-                </div>
-              </div>
-
-              <!-- Dropzone -->
-              <div id="dropzone" class="dropzone-area mb-3" tabindex="0" role="button" aria-label="Drop file here or click to browse">
-                <input type="file" id="file-input" class="d-none">
-                <div class="dropzone-inner">
-                  <div class="dropzone-icon-wrap mb-3" aria-hidden="true">
-                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                      <polyline points="17 8 12 3 7 8"/>
-                      <line x1="12" y1="3" x2="12" y2="15"/>
-                    </svg>
-                  </div>
-                  <p class="mb-1 fw-semibold text-dark">Drag &amp; drop a file here, or <span class="text-primary text-decoration-underline">browse</span></p>
-                  <p class="small text-muted mb-3">Supports any file type and any size</p>
-                  <div class="d-flex justify-content-center flex-wrap gap-2">
-                    <span class="spec-pill">Any File Size</span>
-                    <span class="spec-pill">2 MB Chunks</span>
-                    <span class="spec-pill">SHA-256 Verified</span>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Validation Message -->
-              <div id="file-validation-msg" class="alert alert-danger py-2 px-3 small d-none" role="alert"></div>
-
-              <!-- File Info Card -->
-              <div id="file-info-box" class="file-details-box p-3 mb-3 d-none">
-                <div class="d-flex align-items-center justify-content-between mb-2">
-                  <h2 class="h6 mb-0 fw-bold text-dark">File Details</h2>
-                  <span class="badge bg-primary-subtle text-primary border border-primary-subtle">Ready</span>
-                </div>
-                <div class="small file-meta-list">
-                  <div class="file-meta-row">
-                    <span class="text-muted">Name</span>
-                    <span class="fw-semibold text-truncate ms-2" style="max-width: 220px;" id="info-file-name">--</span>
-                  </div>
-                  <div class="file-meta-row">
-                    <span class="text-muted">Size</span>
-                    <span class="fw-semibold tabular-nums" id="info-file-size">--</span>
-                  </div>
-                  <div class="file-meta-row">
-                    <span class="text-muted">Chunks (2 MB each)</span>
-                    <span class="fw-semibold tabular-nums" id="info-chunk-count">--</span>
-                  </div>
-                  <div class="file-meta-row mb-0">
-                    <span class="text-muted">File SHA-256</span>
-                    <span class="d-flex align-items-center gap-1">
-                      <span class="checksum-code" id="info-file-hash">Calculating…</span>
-                      <button type="button" class="btn btn-sm btn-link p-1 text-decoration-none btn-icon-copy" id="btn-copy-hash" title="Copy full SHA-256" aria-label="Copy full SHA-256" onclick="App.copyFullHash()">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                      </button>
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Upload Action Controls -->
-              <div class="mt-auto pt-2">
-                <div class="d-flex flex-wrap gap-2" id="upload-controls">
-                  <button type="button" id="btn-start" class="btn btn-primary btn-action flex-grow-1" disabled onclick="App.startUpload()">
-                    <span>Start Upload</span>
-                  </button>
-                  <button type="button" id="btn-pause" class="btn btn-warning btn-action flex-grow-1 d-none" onclick="App.pauseUpload()">
-                    <span>Pause</span>
-                  </button>
-                  <button type="button" id="btn-resume" class="btn btn-success btn-action flex-grow-1 d-none" onclick="App.resumeUpload()">
-                    <span>Resume</span>
-                  </button>
-                  <button type="button" id="btn-cancel" class="btn btn-outline-danger btn-action flex-grow-1 d-none" onclick="App.cancelUpload()">
-                    <span>Cancel</span>
-                  </button>
-                </div>
-
-                <div class="mt-3 text-center">
-                  <small class="text-muted">Tip: Press <kbd>Space</kbd> anytime during upload to pause or resume.</small>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Right Column: Progress & Chunk Map (7 cols on laptop) -->
-        <div class="col-12 col-lg-7">
-          <div class="card app-card h-100" id="upload-status-card">
-            <div class="card-body p-4 d-flex flex-column">
-              <div class="d-flex justify-content-between align-items-center mb-3">
-                <div>
-                  <h2 class="card-title h5 mb-1">Upload Progress</h2>
-                  <p class="text-muted small mb-0">Real-time transfer telemetry and per-chunk state</p>
-                </div>
-                <span id="badge-upload-status" class="badge status-pill bg-secondary">Idle</span>
-              </div>
-
-              <!-- Reassuring Status Box -->
-              <div id="status-box" class="status-box">
-                <div class="fw-medium text-dark" id="status-line" aria-live="polite">Choose a file of any size to upload.</div>
-              </div>
-
-              <!-- Progress Bar -->
-              <div class="mb-3">
-                <div class="progress" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">
-                  <div class="progress-bar tabular-nums" id="progress-bar-fill" style="width: 0%;">0%</div>
-                </div>
-              </div>
-
-              <!-- Metrics Row -->
-              <div class="row g-2 g-sm-3 text-center small mb-4">
-                <div class="col-4">
-                  <div class="metric-tile h-100">
-                    <span class="metric-label">Speed</span>
-                    <strong class="metric-value tabular-nums" id="metric-speed">-- MB/s</strong>
-                  </div>
-                </div>
-                <div class="col-4">
-                  <div class="metric-tile h-100">
-                    <span class="metric-label">Chunks Sent</span>
-                    <strong class="metric-value tabular-nums" id="metric-chunks">0 / 0</strong>
-                  </div>
-                </div>
-                <div class="col-4">
-                  <div class="metric-tile h-100">
-                    <span class="metric-label">Time Left</span>
-                    <strong class="metric-value tabular-nums" id="metric-eta">--</strong>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Chunk Map Header & Legend -->
-              <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
-                <h3 class="h6 mb-0 fw-bold">Chunk Map</h3>
-                <div class="d-flex align-items-center flex-wrap gap-3">
-                  <span class="legend-item"><span class="legend-swatch" style="background-color: var(--color-waiting-fill); border: 1px solid var(--color-waiting-border);"></span>Waiting</span>
-                  <span class="legend-item"><span class="legend-swatch" style="background-color: var(--color-primary);"></span>Sending</span>
-                  <span class="legend-item"><span class="legend-swatch" style="background-color: var(--color-done);"></span>Done</span>
-                  <span class="legend-item"><span class="legend-swatch" style="background-color: var(--color-failed);"></span>Failed</span>
-                </div>
-              </div>
-
-              <!-- Chunk Grid -->
-              <div class="chunk-map-container mb-3 flex-grow-1" aria-hidden="true">
-                <div class="chunk-grid" id="chunk-grid">
-                  <div class="chunk-empty-state">Chunk map will appear here once a file is chosen.</div>
-                </div>
-              </div>
-
-              <!-- Checksum Success / Download Box -->
-              <div id="completion-box" class="alert alert-success completion-card d-none mb-0" role="alert">
-                <div class="d-flex align-items-start gap-2 mb-2">
-                  <span class="completion-check-icon" aria-hidden="true">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
-                  </span>
-                  <div>
-                    <h4 class="alert-heading h6 fw-bold mb-1">Upload Complete · Checksum Verified</h4>
-                    <p class="small mb-0 text-success-emphasis">All chunks merged in sequential order on the server. The merged SHA-256 matches your original file.</p>
-                  </div>
-                </div>
-                <div class="d-flex flex-wrap gap-2 align-items-center mt-2">
-                  <a href="#" id="btn-download-file" class="btn btn-sm btn-success btn-compact" download>
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="me-1" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                    <span>Download Merged File</span>
-                  </a>
-                  <button type="button" class="btn btn-sm btn-outline-success btn-compact" onclick="App.resetUploadForm()">
-                    Upload Another File
-                  </button>
-                </div>
-              </div>
-
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- SCREEN 2: MY UPLOADS (S2) -->
-    <section id="screen-my-uploads" class="app-screen d-none">
-      <div class="card app-card">
-        <div class="card-body p-4">
-          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-            <div>
-              <h1 class="h5 mb-1">My Browser Uploads</h1>
-              <p class="text-muted small mb-0">Saved in your browser's localStorage. Resume any unfinished upload by selecting the same file.</p>
-            </div>
-            <button type="button" class="btn btn-sm btn-outline-secondary btn-compact" onclick="App.renderMyUploads()">Refresh</button>
-          </div>
-
-          <div class="table-responsive app-table-wrap">
-            <table class="table table-hover align-middle app-table mb-0">
-              <thead>
-                <tr>
-                  <th>File Name</th>
-                  <th>Size</th>
-                  <th>Chunks</th>
-                  <th>Status</th>
-                  <th>Last Updated</th>
-                  <th class="text-end">Actions</th>
-                </tr>
-              </thead>
-              <tbody id="my-uploads-tbody">
-                <tr><td colspan="6" class="text-center py-5 text-muted">No uploads recorded in this browser yet.</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- SCREEN 3: ALL UPLOADS (S3 - ADMIN) -->
-    <section id="screen-all-uploads" class="app-screen d-none">
-      <div class="card app-card">
-        <div class="card-body p-4">
-          <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
-            <div>
-              <h1 class="h5 mb-1">Server Upload Sessions (Admin)</h1>
-              <p class="text-muted small mb-0">All upload sessions stored on disk in <code>storage/</code>.</p>
-            </div>
-            <div class="d-flex align-items-center gap-2 flex-wrap">
-              <span class="badge storage-summary-pill" id="admin-storage-summary">
-                Storage: 0.0 MB
-              </span>
-              <button type="button" class="btn btn-sm btn-outline-secondary btn-compact" onclick="App.loadAdminUploads()">Refresh</button>
-            </div>
-          </div>
-
-          <!-- Role notice shown when not Platform Admin -->
-          <div id="admin-role-guard-all" class="alert alert-light border d-none align-items-center justify-content-between flex-wrap gap-2 mb-3" role="status">
-            <div class="small text-muted">
-              <strong class="text-dark">Admin Role Required:</strong> Switch role to <strong>Platform Admin</strong> to manage server sessions.
-            </div>
-            <button type="button" class="btn btn-sm btn-primary btn-compact" onclick="App.switchToAdmin()">Switch to Platform Admin</button>
-          </div>
-
-          <div class="table-responsive app-table-wrap">
-            <table class="table table-hover align-middle app-table mb-0">
-              <thead>
-                <tr>
-                  <th>Upload ID</th>
-                  <th>File Name</th>
-                  <th>Size</th>
-                  <th>Chunks (Recv/Total)</th>
-                  <th>Status</th>
-                  <th>SHA-256</th>
-                  <th>Created At</th>
-                  <th class="text-end">Actions</th>
-                </tr>
-              </thead>
-              <tbody id="admin-uploads-tbody">
-                <tr><td colspan="8" class="text-center py-5 text-muted">Loading uploads from server…</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- SCREEN 4: TEST LAB (S4 - ADMIN) -->
-    <section id="screen-test-lab" class="app-screen d-none">
-      <div class="card app-card">
-        <div class="card-body p-4">
-          <div class="mb-3">
-            <h1 class="h5 mb-1">Reliability Test Lab (Admin)</h1>
-            <p class="text-muted small mb-0">Simulate unreliable networks with forced chunk dropouts to verify auto-retry with exponential backoff and resume capabilities.</p>
-          </div>
-
-          <div class="row g-4">
-            <!-- Test Settings Column (4 cols) -->
-            <div class="col-12 col-lg-4">
-              <div class="test-config-panel p-3 p-lg-4 h-100">
-                <h2 class="h6 fw-bold mb-3">Network Drop Simulation</h2>
-
-                <div class="mb-3">
-                  <label for="fail-rate-slider" class="form-label d-flex justify-content-between align-items-center small fw-medium">
-                    <span>Simulated Chunk Failure Rate</span>
-                    <span class="badge bg-primary-subtle text-primary tabular-nums" id="fail-rate-val">0%</span>
-                  </label>
-                  <input type="range" class="form-range" id="fail-rate-slider" min="0" max="50" step="5" value="0" oninput="App.updateFlakySettings()">
-                  <small class="text-muted d-block">Chunk requests fail randomly at this rate to test automatic retry.</small>
-                </div>
-
-                <div class="mb-3">
-                  <label class="form-label small fw-medium d-block">Kill Connection at % (Mid-Upload)</label>
-                  <div class="kill-at-segmented" role="group" aria-label="Kill connection threshold">
-                    <button type="button" class="btn-segment active" data-kill="0" onclick="App.setKillAt('0')">Off</button>
-                    <button type="button" class="btn-segment" data-kill="25" onclick="App.setKillAt('25')">25%</button>
-                    <button type="button" class="btn-segment" data-kill="50" onclick="App.setKillAt('50')">50%</button>
-                    <button type="button" class="btn-segment" data-kill="75" onclick="App.setKillAt('75')">75%</button>
-                  </div>
-                  <select class="d-none" id="kill-at-select" aria-hidden="true" tabindex="-1" onchange="App.updateFlakySettings()">
-                    <option value="0">Disabled (normal flow)</option>
-                    <option value="25">Kill connection at 25%</option>
-                    <option value="50">Kill connection at 50%</option>
-                    <option value="75">Kill connection at 75%</option>
-                  </select>
-                  <small class="text-muted d-block mt-1">Server drops the connection once at this threshold to test mid-upload survival.</small>
-                </div>
-
-                <div class="mb-3">
-                  <label for="test-runs-count" class="form-label small fw-medium">Number of Test Runs (1–30)</label>
-                  <input type="number" class="form-control form-control-sm" id="test-runs-count" min="1" max="30" value="1">
-                  <small class="text-muted d-block mt-1">Batch test reliability over repeated network dropouts.</small>
-                </div>
-
-                <hr class="my-3">
-
-                <h3 class="h6 fw-bold mb-2">Run Test with Synthetic Payload</h3>
-                <p class="small text-muted mb-2">Select payload size to launch the test run(s):</p>
-                <div class="d-flex flex-wrap gap-2">
-                  <button type="button" class="btn btn-sm btn-outline-primary btn-compact" onclick="App.runTestLabBatch(5)">5 MB (3 chunks)</button>
-                  <button type="button" class="btn btn-sm btn-outline-primary btn-compact" onclick="App.runTestLabBatch(20)">20 MB (10 chunks)</button>
-                  <button type="button" class="btn btn-sm btn-outline-primary btn-compact" onclick="App.runTestLabBatch(50)">50 MB (25 chunks)</button>
-                </div>
-              </div>
-            </div>
-
-            <!-- Test Results Column (8 cols) -->
-            <div class="col-12 col-lg-8">
-              <div class="test-results-panel p-3 p-lg-4 h-100 d-flex flex-column">
-                <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
-                  <h2 class="h6 fw-bold mb-0">Test Run Execution History</h2>
-                  <button type="button" class="btn btn-sm btn-outline-secondary btn-compact" onclick="App.clearTestRuns()">Clear History</button>
-                </div>
-
-                <div class="table-responsive app-table-wrap flex-grow-1">
-                  <table class="table table-sm table-hover align-middle app-table mb-0">
-                    <thead>
-                      <tr>
-                        <th>Run #</th>
-                        <th>File / Size</th>
-                        <th>Fail Rate</th>
-                        <th>Retries</th>
-                        <th>Resumed</th>
-                        <th>Checksum</th>
-                        <th>Time</th>
-                      </tr>
-                    </thead>
-                    <tbody id="test-runs-tbody">
-                      <tr><td colspan="7" class="text-center py-4 text-muted">No test runs executed yet. Choose a synthetic payload size to start a test.</td></tr>
-                    </tbody>
-                  </table>
-                </div>
-
-                <div id="test-summary-pill" class="mt-3 p-2 px-3 bg-light border rounded small d-none">
-                  <span id="test-summary-text" class="fw-medium">Summary: 0 / 0 resumed · 0 / 0 checksum ✓</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-        </div>
-      </div>
-    </section>
-
-  </main>
-
-  <!-- Project Info Modal -->
-  <div class="modal fade" id="aboutModal" tabindex="-1" aria-labelledby="aboutModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
-      <div class="modal-content border-0 shadow-lg">
-        <div class="modal-header border-bottom">
-          <h5 class="modal-title fw-bold" id="aboutModalLabel">Resumable Chunked Upload Service</h5>
-          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-        </div>
-        <div class="modal-body small">
-          <h6 class="fw-bold text-primary">OJT College Project (PST_AD_149)</h6>
-          <p class="text-muted">This service allows large file uploads over unreliable connections by splitting files into 2 MB chunks, retrying failed chunks with exponential backoff, and verifying final file integrity via SHA-256.</p>
-
-          <h6 class="mt-3 fw-bold">Team Roles</h6>
-          <ul class="mb-3">
-            <li><strong>Ritik Saini (Backend):</strong> Flask server, UploadSession storage, chunk merge in order, whole-file SHA-256 check, admin endpoints, pytest test suite.</li>
-            <li><strong>Kanish (Frontend):</strong> uploader.js, hash.js, store.js, Bootstrap 5 UI, chunk map, test lab, and resume integration.</li>
-          </ul>
-
-          <h6 class="mt-3 fw-bold">Key Design Concepts</h6>
-          <ul class="mb-0">
-            <li><strong>Idempotency:</strong> Resending the same chunk safely overwrites without duplication.</li>
-            <li><strong>Sequential Chunking:</strong> Uploads chunk-by-chunk to reduce memory and connection overhead.</li>
-            <li><strong>Local State vs Server Truth:</strong> localStorage remembers sessions, but the server is the ultimate source of truth for received chunks.</li>
-          </ul>
-        </div>
-        <div class="modal-footer border-top">
-          <button type="button" class="btn btn-secondary btn-sm btn-compact" data-bs-dismiss="modal">Close</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Scripts -->
-  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-  <script src="/static/js/hash.js"></script>
-  <script src="/static/js/store.js"></script>
-  <script src="/static/js/uploader.js"></script>
-  <script src="/static/js/app.js"></script>
-</body>
-</html>
+<a class="skip-link" href="#main-content">Skip to content</a><div class="ambient ambient-a" aria-hidden="true"></div><div class="ambient ambient-b" aria-hidden="true"></div>
+<svg class="icon-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><symbol id="i-logo" viewBox="0 0 24 24"><path d="M12 3 3 8v8l9 5 9-5V8l-9-5ZM3 8l9 5 9-5M12 13v8"/></symbol><symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 16v4h16v-4"/></symbol><symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v12H3V6Z"/></symbol><symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6h.01M7 17h.01"/></symbol><symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol><symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></symbol><symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 15.5A8 8 0 0 1 8.5 4 8 8 0 1 0 20 15.5Z"/></symbol><symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></symbol><symbol id="i-file" viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5V3ZM14 3v5h5M8 13h8m-8 4h8"/></symbol><symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1"/><path d="m3 17 5-5 4 4 3-3 6 6"/></symbol><symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 8 6 4-6 4V8Z"/></symbol><symbol id="i-code" viewBox="0 0 24 24"><path d="m8 8-4 4 4 4m8-8 4 4-4 4m-2-11-4 14"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol><symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 4v16M16 4v16"/></symbol><symbol id="i-play" viewBox="0 0 24 24"><path d="m7 4 13 8-13 8V4Z"/></symbol><symbol id="i-rotate" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6m2 3v-6h-6"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M5 5 19 19M19 5 5 19"/></symbol></svg>
+<button id="mobile-menu-toggle" class="icon-button mobile-menu-toggle" type="button" aria-label="Open navigation" aria-expanded="false"><svg class="icon"><use href="#i-panel"/></svg></button><div id="sidebar-scrim" class="sidebar-scrim" aria-hidden="true"></div>
+<header class="site-header" id="sidebar"><div class="header-inner"><div class="brand-row"><a class="brand" href="#upload" data-screen="upload" aria-label="ChunkUpload home"><span class="brand-symbol"><svg class="icon"><use href="#i-logo"/></svg></span><span>Chunk<span class="brand-accent">Upload</span></span></a><button id="sidebar-toggle" class="icon-button sidebar-toggle" type="button" aria-label="Collapse sidebar" aria-expanded="true"><svg class="icon"><use href="#i-panel"/></svg></button></div><div class="nav-section-label">WORKSPACE</div>
+<nav class="main-nav" aria-label="Main navigation"><button class="nav-item is-active" type="button" data-screen="upload" title="Upload Files"><svg class="icon nav-icon"><use href="#i-upload"/></svg><span class="nav-label">Upload Files</span></button><button class="nav-item" type="button" data-screen="my-uploads" title="My Uploads"><svg class="icon nav-icon"><use href="#i-folder"/></svg><span class="nav-label">My Uploads</span><span id="nav-transfer-count" class="nav-count">0</span></button><button class="nav-item" type="button" data-screen="all-uploads" title="Server Sessions"><svg class="icon nav-icon"><use href="#i-server"/></svg><span class="nav-label">Server Sessions</span></button><button class="nav-item" type="button" data-screen="test-lab" title="Reliability Lab"><svg class="icon nav-icon"><use href="#i-activity"/></svg><span class="nav-label">Reliability Lab</span></button><button class="nav-item" type="button" data-screen="about" title="About Project"><svg class="icon nav-icon"><use href="#i-info"/></svg><span class="nav-label">About Project</span></button></nav>
+<div class="sidebar-bottom"><div id="connection-status" class="connection-chip" role="status"><span class="status-dot"></span><span>Checking service</span></div><div class="role-switch" role="group" aria-label="Access mode"><button id="role-user" class="is-active" type="button">User</button><button id="role-admin" type="button">Admin</button></div><div class="sidebar-tools"><button id="command-trigger" class="command-trigger" type="button" aria-label="Search commands">Search commands <kbd>⌘ K</kbd></button><button id="theme-toggle" class="icon-button" type="button" aria-label="Toggle theme" title="Toggle theme"><svg class="icon"><use href="#i-sun"/></svg></button></div></div></div></header>
+<main id="main-content" class="main-shell">
+<section id="screen-upload" class="app-screen">
+<div class="hero-row"><div><div class="eyebrow"><span class="eyebrow-line"></span>TRANSFER WORKSPACE <span class="eyebrow-version">v2.0</span></div><h1>Upload without <span>limits.</span></h1><p class="hero-copy">Reliable, resumable file transfers engineered for unstable networks.</p><div class="feature-pills"><span>2 MB chunking</span><span>Resumable uploads</span><span>SHA-256 verified</span></div></div><div class="hero-aside"><span class="hero-aside-label">TRANSFER PROTOCOL</span><strong>Resumable by design</strong><span>SHA-256 integrity · Parallel delivery</span></div></div>
+<div id="resume-banner" class="resume-banner hidden" role="status"><span class="resume-icon"><svg class="icon"><use href="#i-rotate"/></svg></span><div><strong>Unfinished transfer found</strong><p id="resume-banner-text">Reattach your file to continue where you left off.</p></div><button id="resume-banner-action" class="button button-secondary button-small" type="button">Reattach file</button><button id="resume-banner-close" class="icon-button" type="button" aria-label="Dismiss notice">×</button></div>
+<div class="workspace-grid">
+<section class="panel composer-panel" aria-labelledby="composer-title"><div class="panel-heading"><div><div class="section-kicker">01 / SEND</div><h2 id="composer-title">Start a transfer</h2><p>Drop files here or choose a folder to create a queue.</p></div><div class="panel-symbol" aria-hidden="true">↗</div></div>
+<div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Choose files to upload"><span class="drop-icon" aria-hidden="true"><svg class="icon"><use href="#i-upload"/></svg></span><strong>Drop files to upload</strong><span>Drag files here or use the button below</span><span class="drop-meta">Any format · Multiple files · Resumable</span></div>
+<input id="file-input" class="visually-hidden" type="file" multiple><input id="folder-input" class="visually-hidden" type="file" webkitdirectory multiple>
+<div class="picker-actions"><button id="pick-files" class="button button-primary" type="button">Browse Files</button><button id="pick-folder" class="button button-secondary" type="button">Select folder</button></div>
+<div id="selected-file-card" class="selected-file-card hidden" aria-live="polite"></div><div class="settings-title"><span>Transfer settings</span><span class="settings-rule"></span></div>
+<div class="settings-grid"><label class="field">Chunk size<select id="chunk-size-select"><option value="adaptive">Adaptive</option><option value="524288">512 KB</option><option value="1048576">1 MB</option><option value="2097152" selected>2 MB</option><option value="4194304">4 MB</option><option value="8388608">8 MB</option><option value="16777216">16 MB</option></select></label><label class="field">Parallel workers<select id="concurrency-select"><option value="1">1 worker</option><option value="2">2 workers</option><option value="4" selected>4 workers</option><option value="6">6 workers</option><option value="8">8 workers</option></select></label></div>
+<label class="encrypt-row"><input id="encrypt-toggle" type="checkbox"><span><strong>Encrypt before upload</strong><small>AES-256-GCM. The key stays in your share link. If lost, it cannot be recovered.</small></span></label>
+<p id="transfer-hint" class="field-hint">Proxy uploads use server-safe chunks. Direct object storage supports larger parts.</p>
+</section>
+<section class="panel queue-panel" aria-labelledby="queue-title"><div class="panel-heading queue-heading"><div><div class="section-kicker">02 / QUEUE</div><h2 id="queue-title">Transfer queue <span id="queue-count" class="inline-count">0</span></h2><p>Pause, resume, and inspect each file.</p></div><span id="queue-summary" class="queue-summary">No active transfers</span></div>
+<div class="transfer-monitor" aria-live="polite"><div class="monitor-top"><span id="monitor-status">Ready when you are</span><strong id="monitor-percent">0%</strong></div><div class="monitor-track" role="progressbar" aria-label="Selected transfer progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="monitor-fill"></span></div><div class="monitor-meta"><span id="monitor-bytes">0 B of 0 B uploaded</span><span id="monitor-eta">ETA —</span></div></div><div id="queue-empty" class="queue-empty"><span aria-hidden="true"><svg class="icon"><use href="#i-folder"/></svg></span><strong>Your queue is ready</strong><p>Add files to see transfer progress here.</p></div><div id="queue-list" class="queue-list" aria-live="polite"></div>
+<div class="queue-footer"><div id="queue-total" class="queue-total">0 files · 0 B</div><div class="queue-actions"><button id="pause-all" class="button button-quiet button-small" type="button" disabled>Pause all</button><button id="resume-all" class="button button-quiet button-small" type="button" disabled>Resume all</button><button id="cancel-all" class="button button-quiet button-small" type="button" disabled>Cancel all</button><button id="start-all" class="button button-primary button-small" type="button" disabled>Start transfers →</button></div></div>
+</section></div>
+<section class="metrics-grid" aria-label="Live transfer metrics"><div class="metric-card"><span class="metric-label">THROUGHPUT</span><div><strong id="metric-speed">0.00</strong><span>MB/s</span></div><small>Rolling transfer speed</small></div><div class="metric-card"><span class="metric-label">CHUNKS VERIFIED</span><div><strong id="metric-chunks">0</strong><span id="metric-chunks-total">/ 0</span></div><small>SHA-256 integrity checks</small></div><div class="metric-card"><span class="metric-label">AVG. LATENCY</span><div><strong id="metric-latency">—</strong><span>ms</span></div><small>Per chunk response time</small></div><div class="metric-card"><span class="metric-label">RETRIES</span><div><strong id="metric-retries">0</strong><span>events</span></div><small>Automatically recovered</small></div></section>
+<div class="inspector-grid">
+<section class="panel chart-panel" aria-labelledby="chart-title"><div class="panel-heading compact"><div><div class="section-kicker">LIVE SIGNAL</div><h2 id="chart-title">Network throughput</h2></div><span class="live-pill"><span></span> LIVE</span></div><div class="chart-wrap"><div class="chart-axis"><span>MB/s</span><span>0</span></div><svg id="throughput-chart" role="img" aria-label="Live throughput chart" preserveAspectRatio="none" viewBox="0 0 600 180"><defs><linearGradient id="chart-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#6a86ff" stop-opacity=".35"/><stop offset="100%" stop-color="#6a86ff" stop-opacity="0"/></linearGradient></defs><path class="chart-gridline" d="M0 45H600M0 90H600M0 135H600"/><path id="chart-area" fill="url(#chart-fill)" d="M0 180H600V180Z"/><path id="chart-line" fill="none" stroke="#7c96ff" stroke-width="2.5" vector-effect="non-scaling-stroke" d="M0 180H600"/></svg><div class="chart-ticks"><span>60 sec ago</span><span>NOW</span></div></div></section>
+<section class="panel map-panel" aria-labelledby="map-title"><div class="panel-heading compact"><div><div class="section-kicker">INTEGRITY MAP</div><h2 id="map-title">Chunk inspector</h2></div><span id="map-count" class="map-count">0 chunks</span></div><div class="map-wrap"><canvas id="chunk-map" aria-label="Chunk status map" role="img"></canvas><div id="chunk-tooltip" class="chunk-tooltip hidden" role="status"></div></div><div class="map-legend"><span><i class="swatch swatch-waiting"></i>Waiting</span><span><i class="swatch swatch-sending"></i>Sending</span><span><i class="swatch swatch-done"></i>Verified</span><span><i class="swatch swatch-retrying"></i>Retrying</span><span><i class="swatch swatch-failed"></i>Failed</span></div><div id="chunk-detail" class="chunk-detail">Select a transfer to inspect individual chunks.</div></section>
+</div>
+<details id="protocol-drawer" class="panel protocol-panel"><summary><span><span class="section-kicker">PROTOCOL TRACE</span><strong>Live event stream</strong><small id="event-count">0 events</small></span><span class="summary-chevron" aria-hidden="true">⌄</span></summary><div class="protocol-toolbar"><span>Actual upload requests, responses, and retries</span><button id="clear-events" class="text-button" type="button">Clear events</button></div><ol id="event-list" class="event-list"></ol></details>
+<section id="share-card" class="panel share-panel hidden" aria-labelledby="share-title"><div><div class="section-kicker">TRANSFER COMPLETE</div><span class="success-mark" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span><h2 id="share-title">Upload successfully verified</h2><div id="share-meta" class="share-meta"></div><p>Integrity verified. Anyone with this capability link can access the file until it expires.</p><div class="share-link-row"><input id="share-link" type="text" readonly aria-label="Share link"><button id="copy-share-link" class="button button-primary" type="button">Copy link</button></div><div class="share-options"><label class="field">Expires after<select id="share-expiry"><option value="0">No expiry</option><option value="3600">1 hour</option><option value="86400">24 hours</option><option value="604800">7 days</option></select></label><button id="refresh-share-link" class="button button-secondary" type="button">Update link</button><a id="download-file" class="button button-secondary" href="#" download>Download Merged File</a><button class="button button-secondary" type="button" data-screen="upload" id="upload-another">Upload Another File</button></div><div id="share-preview" class="share-preview"></div></div><div class="qr-wrap"><div id="share-qr" class="share-qr" aria-label="QR code for share link"></div><small>SCAN TO OPEN</small></div></section>
+</section>
+<section id="screen-my-uploads" class="app-screen hidden"><div class="page-heading"><div><div class="eyebrow"><span class="eyebrow-line"></span>YOUR WORKSPACE</div><h1>My Uploads</h1><p>Recent files remembered in this browser. Reattach an unfinished file to resume.</p></div><button class="button button-primary" type="button" data-screen="upload">New transfer ↗</button></div><div class="panel table-panel"><div class="panel-heading compact"><div><div class="section-kicker">LOCAL HISTORY</div><h2>Recent activity</h2></div><span id="history-count" class="inline-count">0</span></div><div class="table-tools"><input id="history-search" type="search" placeholder="Search files" aria-label="Search uploads"><select id="history-status" aria-label="Filter upload status"><option value="all">All statuses</option><option value="complete">Completed</option><option value="paused">Paused</option><option value="failed">Failed</option><option value="uploading">Uploading</option></select><select id="history-sort" aria-label="Sort uploads"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="size-desc">Largest first</option><option value="size-asc">Smallest first</option></select></div><div class="table-scroll"><table><thead><tr><th>FILE</th><th>SIZE</th><th>STATUS</th><th>UPDATED</th><th>ACTION</th></tr></thead><tbody id="my-uploads-body"></tbody></table></div></div></section>
+<section id="screen-all-uploads" class="app-screen hidden"><div class="page-heading"><div><div class="eyebrow"><span class="eyebrow-line"></span>PLATFORM CONTROL</div><h1>Server Sessions</h1><p>Inspect sessions and manage stored uploads.</p></div><button id="admin-auth-button" class="button button-secondary" type="button">Sign in</button></div><div id="admin-guard" class="panel guarded-panel"><span class="guard-icon"><svg class="icon"><use href="#i-server"/></svg></span><h2>Admin access required</h2><p>Use the configured admin token to inspect server sessions.</p><button id="admin-guard-button" class="button button-primary" type="button">Sign in to admin</button></div><div id="admin-content" class="panel table-panel hidden"><div class="admin-stats"><div><span>TOTAL SESSIONS</span><strong id="admin-total">0</strong></div><div><span>COMPLETED</span><strong id="admin-complete">0</strong></div><div><span>INCOMPLETE</span><strong id="admin-incomplete">0</strong></div><div><span>STORAGE USED</span><strong id="admin-storage">0 B</strong></div></div><div class="panel-heading compact"><div><div class="section-kicker">SERVER SESSIONS</div><h2>All uploads</h2></div><div class="admin-toolbar"><span id="admin-storage-summary">Storage status unavailable</span><button id="admin-refresh" class="button button-secondary button-small" type="button">Refresh</button></div></div><div class="table-tools"><input id="admin-search" type="search" placeholder="Search sessions or files" aria-label="Search server sessions"></div><div class="table-scroll"><table><thead><tr><th>ID</th><th>FILE</th><th>SIZE</th><th>CHUNKS</th><th>STATUS</th><th>SHA-256</th><th>CREATED</th><th>UPDATED</th><th>ACTION</th></tr></thead><tbody id="admin-uploads-body"></tbody></table></div></div></section>
+<section id="screen-test-lab" class="app-screen hidden"><div class="page-heading"><div><div class="eyebrow"><span class="eyebrow-line"></span>RESILIENCE ENGINEERING</div><h1>Reliability Lab</h1><p>Inject faults into one transfer session and watch recovery in the protocol trace.</p></div><span class="lab-badge">ISOLATED PER SESSION</span></div><div class="lab-grid">
+<section class="panel lab-config"><div class="panel-heading compact"><div><div class="section-kicker">FAULT PROFILE</div><h2>Design a failure</h2></div></div><label class="field">Target upload session<select id="chaos-session"><option value="">Choose a queued session</option></select></label><label class="range-field"><span>Random drop rate <strong id="chaos-fail-value">0%</strong></span><input id="chaos-fail" type="range" min="0" max="50" value="0"></label><label class="range-field"><span>Connection kill point <strong id="chaos-kill-value">0%</strong></span><input id="chaos-kill" type="range" min="0" max="100" step="5" value="0"></label><div class="settings-grid"><label class="field">Added latency<select id="chaos-latency"><option value="0">None</option><option value="100">100 ms</option><option value="300">300 ms</option><option value="800">800 ms</option></select></label><label class="field">Jitter<select id="chaos-jitter"><option value="0">None</option><option value="100">±100 ms</option><option value="300">±300 ms</option></select></label></div><label class="range-field"><span>Corrupt chunks <strong id="chaos-corrupt-value">0%</strong></span><input id="chaos-corrupt" type="range" min="0" max="50" value="0"></label><div class="preset-row"><span>Quick presets</span><button type="button" class="preset" data-chaos-preset="clean">Clean</button><button type="button" class="preset" data-chaos-preset="unstable">Unstable</button><button type="button" class="preset" data-chaos-preset="hostile">Hostile</button></div><button id="apply-chaos" class="button button-primary" type="button">Apply to session ↗</button><p id="chaos-feedback" class="field-hint">Profiles apply to a single session only.</p></section>
+<section class="panel benchmark-panel"><div class="panel-heading compact"><div><div class="section-kicker">PERFORMANCE BENCHMARK</div><h2>Compare strategies</h2></div></div><p class="benchmark-copy">Run two synthetic transfers with the same payload to compare sequential and parallel delivery.</p><div class="benchmark-compare"><div><span>BASELINE</span><strong>2 MB · 1 worker</strong></div><span aria-hidden="true">vs</span><div><span>OPTIMIZED</span><strong>Adaptive · 4 workers</strong></div></div><div class="payload-cards" role="group" aria-label="Synthetic payload size"><button class="payload-card is-active" type="button" data-payload-size="5" aria-pressed="true"><strong>5 MB</strong><span>Quick check</span></button><button class="payload-card" type="button" data-payload-size="20" aria-pressed="false"><strong>20 MB</strong><span>Standard run</span></button><button class="payload-card" type="button" data-payload-size="50" aria-pressed="false"><strong>50 MB</strong><span>Stress run</span></button></div><label class="visually-hidden" for="benchmark-size">Synthetic payload size</label><select id="benchmark-size" class="visually-hidden"><option value="5" selected>5 MB</option><option value="20">20 MB</option><option value="50">50 MB</option></select><div class="benchmark-buttons"><button id="run-benchmark" class="button button-primary" type="button">Run benchmark →</button><button id="export-benchmark-json" class="button button-secondary" type="button" disabled>Export JSON</button><button id="export-benchmark-csv" class="button button-secondary" type="button" disabled>Export CSV</button></div><div id="benchmark-results" class="benchmark-results"><span>No runs yet</span><p>Results and reliability metrics appear here after a benchmark.</p></div></section>
+</div><div class="lab-explainer"><div><strong>Exponential backoff</strong><p>Retries wait longer after each failed attempt to avoid overwhelming an unstable connection.</p></div><div><strong>Idempotent chunks</strong><p>Repeated chunks can be accepted safely without duplicating file content.</p></div><div><strong>Resume from progress</strong><p>The server records finished chunks, so transfers continue from the missing parts.</p></div></div><section class="panel lab-history-panel"><div class="panel-heading compact"><div><div class="section-kicker">MEASURED RUNS</div><h2>Test execution history</h2></div></div><div id="lab-history" class="lab-history">No benchmarks run yet.</div></section></section>
+<section id="screen-about" class="app-screen hidden"><div class="page-heading"><div><div class="eyebrow"><span class="eyebrow-line"></span>THE PROJECT</div><h1>Built for real networks.</h1><p>ChunkUpload turns unreliable file transfers into measurable, resumable sessions.</p></div></div><div class="about-grid"><section class="panel"><div class="section-kicker">HOW IT WORKS</div><h2>Verified from first chunk to final file.</h2><p>The browser splits files into chunks, retries interrupted requests with exponential backoff, and resumes from the server’s recorded progress. SHA-256 checks each chunk and the complete file.</p></section><section class="panel"><div class="section-kicker">PROJECT CREDITS</div><h2>Created by the OJT team.</h2><p>Originally built by Ritik Saini and Kanish for the college On-the-Job Training project. This dashboard extends their upload and reliability work.</p></section></div></section>
+</main>
+<footer class="site-footer"><div><span class="brand-mini">ChunkUpload</span><span>Verified transfer infrastructure</span></div><span>Every byte accounted for.</span></footer>
+<div id="toast-region" class="toast-region" aria-live="polite"></div>
+<dialog id="command-dialog" class="app-dialog command-dialog" aria-labelledby="command-title"><div class="dialog-heading"><h2 id="command-title">Command palette</h2><button type="button" class="dialog-close" data-close-dialog aria-label="Close">×</button></div><input id="command-search" type="search" placeholder="Search a command..." aria-label="Search commands"><div id="command-results" class="command-results"></div><div class="dialog-footer"><span><kbd>↑</kbd> <kbd>↓</kbd> to navigate</span><span><kbd>↵</kbd> to select</span></div></dialog>
+<dialog id="admin-dialog" class="app-dialog" aria-labelledby="admin-dialog-title"><div class="dialog-heading"><div><div class="section-kicker">SECURE ACCESS</div><h2 id="admin-dialog-title">Admin sign in</h2></div><button type="button" class="dialog-close" data-close-dialog aria-label="Close">×</button></div><p>Enter the admin token configured on the server. It is kept only for this browser tab.</p><form id="admin-form"><label class="field">Admin token<input id="admin-token" type="password" autocomplete="off" required placeholder="Enter token"></label><p id="admin-error" class="form-error hidden"></p><div class="dialog-actions"><button class="button button-secondary" type="button" data-close-dialog>Cancel</button><button class="button button-primary" type="submit">Sign in</button></div></form></dialog>
+<dialog id="confirm-dialog" class="app-dialog" aria-labelledby="confirm-title"><div class="dialog-heading"><h2 id="confirm-title">Confirm action</h2><button type="button" class="dialog-close" data-close-dialog aria-label="Close">×</button></div><p id="confirm-message"></p><div class="dialog-actions"><button id="confirm-cancel" class="button button-secondary" type="button">Cancel</button><button id="confirm-accept" class="button button-danger" type="button">Confirm</button></div></dialog>
+<dialog id="resume-dialog" class="app-dialog" aria-labelledby="resume-title"><div class="dialog-heading"><h2 id="resume-title">Reattach file</h2><button type="button" class="dialog-close" data-close-dialog aria-label="Close">×</button></div><p id="resume-message"></p><div id="resume-mismatch" class="mismatch hidden"></div><div class="dialog-actions"><button class="button button-secondary" type="button" data-close-dialog>Cancel</button><button id="resume-choose-file" class="button button-primary" type="button">Choose file</button></div></dialog>
+<script src="/static/js/hash.js"></script><script src="/static/js/store.js"></script><script src="/static/js/uploader.js"></script><script src="/static/js/queue.js"></script><script src="/static/js/vendor/qrcode.min.js"></script><script src="/static/js/app.js"></script>
+</body></html>

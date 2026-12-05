@@ -1,157 +1,107 @@
-# Resumable / Chunked Upload Service (PST_AD_149)
+# ChunkUpload — verified file transfers
 
-**Author:** Ritik Saini  
-**Collaborator:** Kanish  
-**Project Track:** College OJT (PST_AD_149) - Level 4  
+ChunkUpload is a browser based upload and sharing platform. It splits files into independently retryable chunks, verifies each chunk, and checks the SHA-256 of the assembled file before sharing. The dashboard shows live throughput, latency, retries, a canvas chunk map, and the HTTP event stream.
 
-A beginner-friendly, resilient, chunked file upload web application built for college On-the-Job Training (OJT).
+The canonical frontend lives in app/templates and app/static. Flask serves both the interface and API from app/server.py.
 
-This project solves the problem of large file uploads failing over unreliable, slow, or intermittent network connections (such as hostel Wi-Fi or mobile hotspots). Instead of failing completely when a connection drops, files are split into **2 MB chunks**, uploaded sequentially, retried automatically with **exponential backoff**, safely **resumed from the exact point of interruption**, and verified for integrity using **SHA-256 checksums**.
+## What changed
 
----
+- Parallel uploads with 1–8 chunk workers, instant abort on pause or cancel, exponential retry, and a multi-file or folder queue.
+- Worker based hashing and optional browser AES-256-GCM encryption. The encrypted share link carries the decryption key in its URL fragment; the server sees ciphertext only.
+- Local disk storage with per-session locks and atomic metadata writes, or direct S3 multipart uploads with durable object-store session metadata.
+- Upload capability tokens, separate share tokens with optional expiry and download limits, and an admin bearer token.
+- Per-session chaos profiles for proxy uploads, with 409 checksum rejection and recovery.
+- Dark and light themes, command palette, live telemetry, safe previews, QR links generated locally, and benchmark JSON/CSV export.
+- Responsive sidebar dashboard, searchable local and server history, measured benchmark history, and a five-page workspace.
 
-## 👥 Student Team & Responsibilities
+## Run locally
 
-This project was built and designed for a 2-student engineering team:
+Python 3.11 or newer is recommended.
 
-| Student | Assigned Role | Components Owned |
-| :--- | :--- | :--- |
-| **Ritik Saini** | **Backend & Admin Systems** | • Flask Server (`app/server.py`)<br>• Session & Storage Logic (`app/session.py`)<br>• Sequential Chunk Merging & SHA-256 Verification<br>• Admin Endpoints & Test Mode API<br>• Automated Pytest Test Suite (`tests/`) |
-| **Kanish** | **Frontend & Reliability UX** | • Resumable Uploader Engine (`app/static/js/uploader.js`)<br>• Cryptographic Hasher (`app/static/js/hash.js`)<br>• LocalStorage State Persistence (`app/static/js/store.js`)<br>• Responsive Bootstrap 5 UI (`index.html`, `style.css`)<br>• Interactive Chunk Map & Test Lab UI |
+    python3 -m venv .venv
+    . .venv/bin/activate
+    pip install -r requirements.txt
+    export ADMIN_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+    python3 run.py
 
----
+Open http://127.0.0.1:5050. Local uploads are stored in storage/uploads and completed files in storage/files. Set UPLOAD_STORAGE_DIR to choose another durable directory. Flask debug mode is off by default; set FLASK_DEBUG=1 for local debugging.
 
-## 💡 Core Concepts for Student Presentation
+Copy .env.example into your deployment environment and set secrets there. The example file is documentation; the app does not load it automatically.
 
-When presenting this project to mentors and evaluators, use the following key concepts:
+## Storage and deployment
 
-### 1. What is Chunking and Why Use It?
-- **The Problem:** In standard single-request uploads (`multipart/form-data`), uploading a 200 MB file over a flaky connection means that if the network drops at 99%, the entire transfer fails and must start over from 0%.
-- **The Solution:** The browser splits the file into fixed-size **2 MB binary slices**. Each slice is sent as an individual HTTP `PUT` request. If a drop occurs, only the current 2 MB slice fails—all previously completed chunks remain safe on the server.
+| Mode | STORAGE_DRIVER | Data path | Suitable host |
+| --- | --- | --- | --- |
+| Local disk | local, the default | UPLOAD_STORAGE_DIR/uploads and /files | A durable VM, Docker volume, or local development |
+| S3 compatible | s3 | Browser PUTs go directly to S3, R2, or a compatible MinIO bucket | Serverless API plus a long-lived verification worker |
 
-### 2. Idempotent Chunk Storage
-- Every chunk has a fixed index `0, 1, 2, ..., N-1`.
-- Chunks are stored on the server as individual numbered files (`storage/uploads/<uploadId>/chunks/000000.part`).
-- If a network timeout causes a retry, receiving the same chunk index a second time simply overwrites the part file without corrupting the upload.
+For S3 mode set S3_BUCKET, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY. Set S3_ENDPOINT for R2 or MinIO; AWS S3 can use its normal endpoint. S3_REGION defaults to us-east-1; use auto for R2. S3_PREFIX defaults to chunked-upload, and S3_ADDRESSING_STYLE defaults to auto. The bucket must remain private. The object store must support conditional PutObject writes and SHA-256 checksummed multipart parts. Current AWS S3 and Cloudflare R2 do; test the chosen MinIO version before deployment.
 
-### 3. Source of Truth: LocalStorage vs. Server
-- **Client (localStorage):** Remembers the file's fingerprint (`name + size + lastModified`) and the server `uploadId`.
-- **Server:** Acts as the **authoritative source of truth**. When resuming after a browser refresh, the client asks `GET /api/uploads/<uploadId>` which chunk indexes the server already has, and only transfers the missing chunks.
+Configure bucket CORS for the app origin. The browser needs PUT for direct parts and GET for encrypted downloads, the x-amz-checksum-sha256 request header, and access to the ETag response header:
 
-### 4. Exponential Backoff Auto-Retry
-- When a chunk fails (due to network timeout or HTTP 500), the uploader pauses and retries with increasing delay:  
-  **1s → 2s → 4s → 8s → 16s → 30s (capped)**.
-- This prevents overwhelming the server or wasting cellular bandwidth during brief outages.
+    [
+      {
+        "AllowedOrigins": ["https://your-app.example"],
+        "AllowedMethods": ["GET", "PUT", "HEAD"],
+        "AllowedHeaders": ["x-amz-checksum-sha256", "Content-Type"],
+        "ExposeHeaders": ["ETag"],
+        "MaxAgeSeconds": 3600
+      }
+    ]
 
-### 5. Two-Level SHA-256 Integrity Verification
-- **Level 1 (Per-Chunk):** The client sends an `X-Chunk-SHA256` HTTP header with each chunk. The server computes the SHA-256 of the received bytes; if corrupted in transit, it rejects the chunk with HTTP 409 so the client can resend it.
-- **Level 2 (Whole-File):** After all chunks arrive, the server merges them in numeric order and calculates the final SHA-256 checksum. If it matches the client's pre-calculated hash, the upload is marked `complete`. If not, it is marked `checksum_failed` and the bad file is deleted.
+S3 multipart parts are at least 5 MiB except the last, with at most 10,000 parts. The browser chooses a uniform size for each upload session. The local proxy uses smaller parts; on Vercel it defaults to at most 4 MiB, below the default 4.5 MB function request limit. MAX_PROXY_CHUNK_BYTES can change the server-side proxy limit, but direct multipart is the intended large-file path.
 
----
+S3 multipart SHA-256 is a composite checksum, not the SHA-256 of the complete byte stream. ChunkUpload streams the completed object once to verify its full SHA-256. S3_VERIFY_MODE=sync performs this in the request; S3_VERIFY_MODE=deferred returns a verifying status and requires a long-lived companion process:
 
-## 🛠️ Tech Stack
+    STORAGE_DRIVER=s3 python3 -m app.storage.verify --watch
 
-- **Frontend:** HTML5, CSS3 (Bootstrap 5.3), Vanilla JavaScript (ES6+), Web Crypto API (`crypto.subtle`), LocalStorage API.
-- **Backend:** Python 3, Flask framework, Werkzeug, standard library (`hashlib`, `pathlib`, `uuid`).
-- **Testing:** Pytest.
-- **Storage:** Local disk directories (`storage/uploads/` and `storage/files/`) with JSON metadata. No S3, MinIO, or cloud dependencies required.
+The worker polls and leases pending sessions, recovers ambiguous multipart completion, verifies the file, and cleans abandoned uploads after UPLOAD_SESSION_TTL_HOURS (default 168). On Vercel, deferred mode is the default. Run the worker on a durable host with the same bucket credentials; without it, large uploads remain in verifying. Set S3_WORKER_POLL_SECONDS to change its polling interval.
 
----
+Vercel Blob uses a separate SDK and token exchange. It is not an S3 compatible endpoint and is not supported by STORAGE_DRIVER=s3.
 
-## 🚀 Installation & Running the Server
+## Security model
 
-### Prerequisites
-- Python 3.9 or higher
+A new session returns uploadId and a random uploadToken. Send X-Upload-Token for status, chunk upload, presign, completion, sharing, and chaos configuration. The browser keeps the token in local storage to resume the upload. The ID alone grants no access.
 
-### Step 1: Clone and Set Up Virtual Environment
-```bash
-cd /Users/ritvikgodbole/Desktop/Ojt_Project
-python3 -m venv .venv
-source .venv/bin/activate
-```
+Completed files receive a different capability share token in the download URL. POST /api/uploads/:id/share can rotate the link and set expiresInSeconds or maxDownloads. Rotating invalidates the previous link. Admin endpoints require Authorization: Bearer followed by ADMIN_TOKEN; the UI stores that token only for the current browser tab. X-Role has no effect. CORS is same-origin by default; set CORS_ALLOWED_ORIGINS to a comma-separated explicit list for another frontend origin.
 
-### Step 2: Install Dependencies
-```bash
-pip install -r requirements.txt
-```
+On S3, a valid share request redirects to a 60-second signed object URL. Expiry and maxDownloads are checked when issuing that redirect. The signed URL can be reused until its short expiry, so maxDownloads is not a strict one-time cap for S3. A gated download proxy is needed for strict enforcement.
 
-### Step 3: Run the Flask Application
-```bash
-python3 run.py
-```
-By default, the server starts on `http://127.0.0.1:5050` (or `http://0.0.0.0:5050` for local network access). Port 5050 avoids macOS AirPlay receiver conflicts on port 5000.
+For encrypted transfers, ChunkUpload generates a new AES-256-GCM key and nonce prefix in the browser, encrypts every chunk, and verifies the ciphertext SHA-256 on the server. Recipients use /share/:id to decrypt in their browser. The fragment key is never sent to Flask or the object store. Keep the full URL private: anyone holding it can decrypt while the share token is valid. Losing the fragment key makes recovery impossible.
 
----
+## API
 
-## 🖥️ Screen Guide & Core User Flows
+The original endpoint paths remain. Version 2 requires capability tokens for sensitive operations, so old clients must use the new token returned at session creation.
 
-### S1: Upload Screen
-1. **Choose a File:** Drag and drop or browse for any file of any size (e.g. `.mp4`, `.zip`, `.pdf`).
-2. **File Fingerprint:** The app calculates the 2 MB chunk breakdown and computes the initial SHA-256 hash with a preparation progress indicator.
-3. **Start Upload:** Click **Start Upload**. Chunks upload sequentially.
-4. **Chunk Map:** Watch the interactive chunk map update in real-time:
-   - ⚪ **Waiting:** Chunk not yet uploaded.
-   - 🔵 **Sending:** Currently in flight.
-   - 🟢 **Done:** Successfully received and stored on server.
-   - 🔴 **Failed:** Failed and scheduled for retry.
-5. **Controls:** Use **Pause**, **Resume**, or **Cancel** at any time. (You can also press <kbd>Space</kbd> on your keyboard to pause/resume).
-6. **Completion:** When 100% complete, the server merges the chunks, verifies the SHA-256 checksum, and provides a direct download link.
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | /api/uploads | Create session with fileName, size, chunkSize, totalChunks, optional fileSha256 and encrypted |
+| GET / DELETE | /api/uploads/:id | Read or cancel a session with X-Upload-Token |
+| PUT | /api/uploads/:id/chunks/:n | Proxy a raw chunk with X-Chunk-SHA256 and X-Upload-Token |
+| POST | /api/uploads/:id/chunks/:n/presign | Obtain a checksummed direct multipart PUT URL |
+| POST | /api/uploads/:id/complete | Finalize with fileSha256; may return 202 verifying in S3 mode |
+| GET / POST | /api/uploads/:id/share | Read or rotate a capability link |
+| GET / PUT | /api/uploads/:id/chaos | Read or change this session's chaos profile |
+| GET | /api/files/:id?token=... | Download after capability validation |
+| GET | /api/health | Health, storage mode, and proxy limit |
+| GET | /api/admin/auth | Validate admin bearer token |
+| GET / DELETE | /api/admin/uploads[/:id] | Admin inventory or deletion |
 
-### S2: My Uploads Screen
-- Lists all uploads initiated from this browser (persisted in `localStorage`).
-- If an upload was interrupted (e.g., closing the tab at 40%), you will see a banner alerting you. Simply click **Resume**, pick the same file, and the app resumes from chunk 40%—not from 0%!
+The legacy /api/test/flaky route remains only with an uploadId and upload capability. It no longer changes global state.
 
-### S3: All Uploads (Admin Screen)
-- Switch your role to **Platform Admin** in the top-right role switcher.
-- View a server-wide inventory of all active and completed uploads.
-- Inspect storage consumed on disk, received chunks, and delete test uploads.
+Chaos fault injection applies to Flask proxy PUT requests. Direct S3 PUTs bypass Flask, so those faults do not affect direct object-store traffic. The object store still enforces the signed part checksum.
 
-### S4: Reliability Test Lab (Admin Screen)
-- Simulate network drops with a slider from **0% to 50% failure rate**.
-- Simulate **connection severance mid-upload** at a selected completion threshold (25%, 50%, or 75%).
-- Configure batch test runs (1 to 30 runs) to verify repeated network survival and automatic recovery.
-- Generate synthetic test files directly in memory (5 MB, 20 MB, or 50 MB).
-- Run uploads through the simulated flaky connection and observe auto-retry with exponential backoff and successful checksum verification.
+## Verification
 
----
+    pytest -q
+    pnpm install --frozen-lockfile
+    pnpm exec playwright install chromium
+    pnpm test:e2e
 
-## 📡 REST API Reference
+Python tests cover parallel out-of-order writes, checksum corruption and retry, per-session chaos isolation, capability auth, share limits, cleanup, and S3 multipart behavior with a fake object store. Browser tests cover upload and sharing, encrypted decryption, pause and resume, limited-share previews, the dashboard, local history, admin sessions, measured benchmarks, theme, command palette, and desktop/mobile rendering. The GitHub Actions workflow in .github/workflows/ci.yml runs both suites and uploads browser artifacts.
 
-| Method | Endpoint | Description | Request Body / Headers | Response |
-| :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/api/uploads` | Create a new upload session | JSON: `{fileName, size, chunkSize, totalChunks, fileSha256}` | `201 Created`: `{uploadId}` |
-| `GET` | `/api/uploads/<id>` | Query upload status and received chunks | None | `200 OK`: `{uploadId, received: [0, 1, ...], status, ...}` |
-| `PUT` | `/api/uploads/<id>/chunks/<n>` | Upload raw bytes for chunk `n` | Body: raw binary bytes<br>Header: `X-Chunk-SHA256: <hex>` | `200 OK`: `{message: "saved", index: n, received: [...]}`<br>`409 Conflict`: Hash mismatch |
-| `POST` | `/api/uploads/<id>/complete` | Merge chunks and verify final checksum | None | `200 OK`: `{status: "complete", downloadUrl, sha256}`<br>`400 Bad Request`: Checksum mismatch |
-| `GET` | `/api/files/<id>` | Download the completed merged file | None | File download attachment |
-| `GET` | `/api/admin/uploads` | List all sessions and disk usage | Header: `X-Role: admin` | `200 OK`: `{uploads: [...], storage: {...}}` |
-| `DELETE`| `/api/admin/uploads/<id>` | Delete an upload session and files | Header: `X-Role: admin` | `200 OK`: `{message: "deleted"}` |
-| `GET` | `/api/test/flaky?fail=20&kill_at=50` | Configure failure rate (0-50%) and mid-upload drop (%) | Query params: `fail`, `kill_at` | `200 OK`: `{flakyFailRate: 20, killAtPercent: 50}` |
+A real S3/R2 smoke test requires configured bucket credentials. The fake-object-store tests verify API logic and concurrency behavior, but cannot prove a provider's CORS or multipart settings.
 
----
+## Credits
 
-## 🧪 Running Automated Tests
-
-Run the full automated test suite using `pytest`:
-```bash
-.venv/bin/pytest -v
-```
-
-The test suite covers:
-- Input validation (empty names, 0-byte files, multi-GB/TB sessions, mismatched chunk counts).
-- Per-chunk SHA-256 verification and HTTP 409 rejection of corrupted chunks.
-- Idempotent resending of chunks.
-- Out-of-order chunk arrival and sequential reassembly.
-- Final merged file SHA-256 verification.
-- Edge case file sizes: **1 byte**, **exactly 2 MB**, and **2 MB + 1 byte**.
-- Admin authorization and upload deletion.
-- Flaky network test mode.
-
----
-
-## ⚠️ Known Limitations & Assumptions
-
-1. **Sequential vs. Parallel:** Chunks are sent one after another. Parallel multi-chunk uploading is intentionally omitted to keep code simple and beginner-friendly for college demonstration.
-2. **Local Storage:** Files and chunk parts are stored in the local file system (`storage/`). Cloud object stores (S3, MinIO) are not used per PRD requirements.
-3. **Single Uploader per File:** Upload sessions are associated with one client at a time; multi-user collaborative uploading of the same file session is out of scope.
-4. **Browser Fingerprint:** File identification is based on file name, byte size, and last modified timestamp (`File.lastModified`).
+Originally built by Ritik Saini and Kanish as a college OJT resumable upload project. QR generation uses qrcodejs under the MIT license; local font files use the SIL Open Font License. License files are included beside those assets.

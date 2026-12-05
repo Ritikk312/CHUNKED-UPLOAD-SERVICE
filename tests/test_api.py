@@ -1,196 +1,110 @@
-"""
-Integration tests for Flask API endpoints:
-- POST /api/uploads
-- GET /api/uploads/<id>
-- PUT /api/uploads/<id>/chunks/<index>
-- POST /api/uploads/<id>/complete
-- GET /api/files/<id>
-- Admin endpoints (GET /api/admin/uploads, DELETE /api/admin/uploads/<id>)
-- Flaky test mode endpoint
-"""
+"""Security and resilience checks through the public Flask API."""
 import hashlib
-import json
+import os
 import pytest
-from app.server import app, flaky_config
-from app.session import UploadSession, DEFAULT_CHUNK_SIZE
+from app.server import app
+from app.session import UploadSession
 
 
 @pytest.fixture
-def client():
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("UPLOAD_STORAGE_DIR", str(tmp_path))
+    monkeypatch.setenv("ADMIN_TOKEN", "a-real-admin-token-for-tests")
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.delenv("VERCEL_ENV", raising=False)
+    monkeypatch.setenv("STORAGE_DRIVER", "local")
     app.config["TESTING"] = True
-    flaky_config["fail_rate"] = 0  # ensure flaky mode off for normal tests
     with app.test_client() as client:
         yield client
 
 
-def test_full_api_upload_flow(client):
-    content = b"Hello, this is a resumable chunked upload test file with some text!"
-    file_sha256 = hashlib.sha256(content).hexdigest()
-    file_size = len(content)
-
-    # 1. Create upload session
-    res = client.post("/api/uploads", json={
-        "fileName": "demo.txt",
-        "size": file_size,
-        "chunkSize": DEFAULT_CHUNK_SIZE,
-        "totalChunks": 1,
-        "fileSha256": file_sha256,
+def _create(client, content, chunk_size=1024, **extra):
+    response = client.post("/api/uploads", json={
+        "fileName": "demo.txt", "size": len(content), "chunkSize": chunk_size,
+        "totalChunks": (len(content) + chunk_size - 1) // chunk_size, **extra,
     })
-    assert res.status_code == 201
-    data = res.get_json()
-    upload_id = data["uploadId"]
-    assert upload_id.startswith("u_")
-
-    # 2. Check session info before chunk upload
-    res = client.get(f"/api/uploads/{upload_id}")
-    assert res.status_code == 200
-    session_data = res.get_json()
-    assert session_data["received"] == []
-    assert session_data["status"] == "uploading"
-
-    # 3. Upload chunk with hash mismatch -> 409
-    res = client.put(
-        f"/api/uploads/{upload_id}/chunks/0",
-        data=content,
-        headers={"X-Chunk-SHA256": "0" * 64}
-    )
-    assert res.status_code == 409
-
-    # 4. Upload chunk with correct hash -> 200
-    chunk_sha256 = hashlib.sha256(content).hexdigest()
-    res = client.put(
-        f"/api/uploads/{upload_id}/chunks/0",
-        data=content,
-        headers={"X-Chunk-SHA256": chunk_sha256}
-    )
-    assert res.status_code == 200
-    assert res.get_json()["received"] == [0]
-
-    # 5. Idempotent re-send of chunk 0 -> 200
-    res = client.put(
-        f"/api/uploads/{upload_id}/chunks/0",
-        data=content,
-        headers={"X-Chunk-SHA256": chunk_sha256}
-    )
-    assert res.status_code == 200
-
-    # 6. Complete upload
-    res = client.post(f"/api/uploads/{upload_id}/complete")
-    assert res.status_code == 200
-    complete_data = res.get_json()
-    assert complete_data["status"] == "complete"
-    assert "downloadUrl" in complete_data
-
-    # 7. Download file
-    res = client.get(f"/api/files/{upload_id}")
-    assert res.status_code == 200
-    assert res.data == content
-
-    # 8. Admin listing
-    res = client.get("/api/admin/uploads")
-    assert res.status_code == 403  # Missing admin role
-
-    res = client.get("/api/admin/uploads", headers={"X-Role": "admin"})
-    assert res.status_code == 200
-    admin_data = res.get_json()
-    assert any(u["uploadId"] == upload_id for u in admin_data["uploads"])
-
-    # 9. Clean up via Admin delete
-    res = client.delete(f"/api/admin/uploads/{upload_id}", headers={"X-Role": "admin"})
-    assert res.status_code == 200
+    assert response.status_code == 201, response.get_json()
+    return response.get_json()
 
 
-def test_flaky_test_endpoint(client):
-    res = client.get("/api/test/flaky?fail=20&kill_at=50")
-    assert res.status_code == 200
-    data = res.get_json()
-    assert data["flakyFailRate"] == 20
-    assert data["killAtPercent"] == 50
-
-    # reset
-    res = client.get("/api/test/flaky?fail=0&kill_at=0")
-    assert res.status_code == 200
-    assert res.get_json()["flakyFailRate"] == 0
-    assert res.get_json()["killAtPercent"] == 0
+def _put(client, item, index, data, sha=None):
+    return client.put(f'/api/uploads/{item["uploadId"]}/chunks/{index}', data=data,
+                      headers={"X-Upload-Token": item["uploadToken"],
+                               "X-Chunk-SHA256": sha or hashlib.sha256(data).hexdigest()})
 
 
-def test_kill_connection_at_percentage(client):
-    """Verifies that the server drops connection once at chosen progress %."""
-    # Set kill connection rule at 50%
-    client.get("/api/test/flaky?fail=0&kill_at=50")
+def test_upload_auth_integrity_share_and_cleanup(client, tmp_path):
+    content = b"a secure resumable upload"
+    item = _create(client, content, fileSha256=hashlib.sha256(content).hexdigest())
+    upload_id = item["uploadId"]
+    assert item["storageMode"] == "local"
+    assert client.get(f"/api/uploads/{upload_id}").status_code == 401
+    assert client.get(f"/api/uploads/{upload_id}", headers={"X-Upload-Token": "wrong"}).status_code == 401
+    assert _put(client, item, 0, content, "0" * 64).status_code == 409
+    assert _put(client, item, 0, content).status_code == 200
+    status = client.get(f"/api/uploads/{upload_id}", headers={"X-Upload-Token": item["uploadToken"]})
+    assert status.get_json()["received"] == [0]
 
-    chunk0 = b"A" * DEFAULT_CHUNK_SIZE
-    chunk1 = b"B" * DEFAULT_CHUNK_SIZE
-    payload = chunk0 + chunk1
-    file_sha256 = hashlib.sha256(payload).hexdigest()
+    complete = client.post(f"/api/uploads/{upload_id}/complete", headers={"X-Upload-Token": item["uploadToken"]})
+    assert complete.status_code == 200
+    assert complete.get_json()["sha256"] == hashlib.sha256(content).hexdigest()
+    repeat = client.post(f"/api/uploads/{upload_id}/complete", headers={"X-Upload-Token": item["uploadToken"]})
+    assert repeat.status_code == 200
+    assert repeat.get_json()["downloadUrl"] == complete.get_json()["downloadUrl"]
+    assert not (tmp_path / "uploads" / upload_id / "chunks").exists()
 
-    res = client.post("/api/uploads", json={
-        "fileName": "kill_test.bin",
-        "size": len(payload),
-        "chunkSize": DEFAULT_CHUNK_SIZE,
-        "totalChunks": 2,
-        "fileSha256": file_sha256,
-    })
-    upload_id = res.get_json()["uploadId"]
+    assert client.get(f"/api/files/{upload_id}").status_code == 403
+    assert client.get(complete.get_json()["downloadUrl"]).data == content
+    share = client.post(f"/api/uploads/{upload_id}/share", json={"maxDownloads": 1, "expiresInSeconds": 3600},
+                        headers={"X-Upload-Token": item["uploadToken"]})
+    assert share.status_code == 200
+    assert client.get(share.get_json()["downloadUrl"]).status_code == 200
+    assert client.get(share.get_json()["downloadUrl"]).status_code == 403
+    assert client.get(complete.get_json()["downloadUrl"]).status_code == 403
 
-    # Chunk 0 corresponds to (0+1)/2 = 50% progress -> triggers simulated connection severance (503)
-    sha0 = hashlib.sha256(chunk0).hexdigest()
-    res = client.put(
-        f"/api/uploads/{upload_id}/chunks/0",
-        data=chunk0,
-        headers={"X-Chunk-SHA256": sha0}
-    )
-    assert res.status_code == 503
-    assert "Simulated connection severed" in res.get_json()["error"]
-
-    # Immediate retry of Chunk 0 succeeds because session has already triggered the severance once
-    res = client.put(
-        f"/api/uploads/{upload_id}/chunks/0",
-        data=chunk0,
-        headers={"X-Chunk-SHA256": sha0}
-    )
-    assert res.status_code == 200
-
-    # Chunk 1 succeeds without drop
-    sha1 = hashlib.sha256(chunk1).hexdigest()
-    res = client.put(
-        f"/api/uploads/{upload_id}/chunks/1",
-        data=chunk1,
-        headers={"X-Chunk-SHA256": sha1}
-    )
-    assert res.status_code == 200
-
-    # Complete upload succeeds
-    res = client.post(f"/api/uploads/{upload_id}/complete")
-    assert res.status_code == 200
-    assert res.get_json()["status"] == "complete"
-
-    # Clean up
-    client.get("/api/test/flaky?fail=0&kill_at=0")
-    client.delete(f"/api/admin/uploads/{upload_id}", headers={"X-Role": "admin"})
+    assert client.get("/api/admin/uploads", headers={"X-Role": "admin"}).status_code == 401
+    admin = {"Authorization": "Bearer a-real-admin-token-for-tests"}
+    assert client.get("/api/admin/auth", headers=admin).get_json()["authenticated"] is True
+    inventory = client.get("/api/admin/uploads", headers=admin).get_json()
+    assert inventory["uploads"][0]["uploadId"] == upload_id
+    assert "uploadTokenHash" not in inventory["uploads"][0]
+    assert "token" not in inventory["uploads"][0]["share"]
+    assert client.delete(f"/api/admin/uploads/{upload_id}", headers=admin).status_code == 200
 
 
-def test_download_rejected_for_incomplete_file(client):
-    """Verifies that downloading only works for completed files."""
-    chunk = b"Z" * 100
-    sha = hashlib.sha256(chunk).hexdigest()
+def test_fast_start_hash_and_session_chaos_isolation(client, monkeypatch):
+    first_data = b"A" * 100
+    second_data = b"B" * 100
+    first = _create(client, first_data)
+    second = _create(client, second_data)
+    headers = {"X-Upload-Token": first["uploadToken"]}
+    changed = client.put(f'/api/uploads/{first["uploadId"]}/chaos',
+                         json={"corruptRate": 50, "killAtPercent": 100}, headers=headers)
+    assert changed.status_code == 200
+    monkeypatch.setattr("app.server.random.uniform", lambda a, b: 0)
+    assert _put(client, first, 0, first_data).status_code == 503
+    assert _put(client, first, 0, first_data).status_code == 409
+    assert _put(client, second, 0, second_data).status_code == 200
+    client.put(f'/api/uploads/{first["uploadId"]}/chaos', json={}, headers=headers)
+    assert _put(client, first, 0, first_data).status_code == 200
+    assert client.post(f'/api/uploads/{first["uploadId"]}/complete',
+                       json={"fileSha256": hashlib.sha256(first_data).hexdigest()}, headers=headers).status_code == 200
+    assert client.post(f'/api/uploads/{second["uploadId"]}/complete',
+                       json={"fileSha256": hashlib.sha256(second_data).hexdigest()},
+                       headers={"X-Upload-Token": second["uploadToken"]}).status_code == 200
 
-    res = client.post("/api/uploads", json={
-        "fileName": "incomplete.bin",
-        "size": 100,
-        "chunkSize": DEFAULT_CHUNK_SIZE,
-        "totalChunks": 1,
-        "fileSha256": sha,
-    })
-    upload_id = res.get_json()["uploadId"]
 
-    # Try downloading before chunks or completion -> 400
-    res = client.get(f"/api/files/{upload_id}")
-    assert res.status_code == 400
+def test_proxy_limit_and_health(client, monkeypatch):
+    monkeypatch.setenv("MAX_PROXY_CHUNK_BYTES", "10")
+    payload = b"x" * 20
+    item = _create(client, payload)
+    assert _put(client, item, 0, payload).status_code == 413
+    health = client.get("/api/health").get_json()
+    assert health["storageMode"] == "local"
+    assert health["maxProxyChunkBytes"] == 10
 
-    # Non-existent upload -> 404
-    res = client.get("/api/files/u_nonexistent")
-    assert res.status_code == 404
 
-    # Clean up
-    client.delete(f"/api/admin/uploads/{upload_id}", headers={"X-Role": "admin"})
+def test_admin_unconfigured_fails_closed(client, monkeypatch):
+    monkeypatch.delenv("ADMIN_TOKEN")
+    assert client.get("/api/admin/uploads", headers={"X-Role": "admin"}).status_code == 503
+    assert client.get("/api/admin/auth", headers={"Authorization": "Bearer anything"}).status_code == 503

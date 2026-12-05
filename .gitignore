@@ -4,6 +4,10 @@ __pycache__/
 *$py.class
 .pytest_cache/
 .DS_Store
+node_modules/
+.pnpm-store/
+test-results/
+playwright-report/
 
 # Storage files (do not commit uploaded files or chunks)
 storage/uploads/*

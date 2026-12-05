@@ -1,25 +1,15 @@
 #!/usr/bin/env python3
-"""
-Entry point to run the Resumable/Chunked Upload Service Flask server.
-"""
-import sys
+"""Run the upload API locally or as a WSGI application."""
 import os
-from pathlib import Path
-
-# Ensure root directory is in sys.path
-root_dir = Path(__file__).resolve().parent
-if str(root_dir) not in sys.path:
-    sys.path.insert(0, str(root_dir))
-
 from app.server import app
-from app.session import FILES_DIR, UPLOADS_DIR
+from app.storage import get_storage_backend
+
 
 if __name__ == "__main__":
-    # Ensure storage directories exist
-    FILES_DIR.mkdir(parents=True, exist_ok=True)
-    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
-
-    port = int(os.environ.get("PORT", 5050))
-    print(f"Starting Resumable/Chunked Upload Service on http://0.0.0.0:{port}")
-    print(f"Storage path: {root_dir / 'storage'}")
-    app.run(host="0.0.0.0", port=port, debug=True)
+    backend = get_storage_backend()
+    if backend.name == "local":
+        backend.uploads_dir.mkdir(parents=True, exist_ok=True)
+        backend.files_dir.mkdir(parents=True, exist_ok=True)
+    port = int(os.environ.get("PORT", "5050"))
+    print(f"Starting upload service on http://0.0.0.0:{port} ({backend.name} storage)")
+    app.run(host="0.0.0.0", port=port, debug=os.environ.get("FLASK_DEBUG") == "1")
