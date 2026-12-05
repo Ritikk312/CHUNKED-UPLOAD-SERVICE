@@ -1,3 +1,4 @@
 Flask>=3.0.0,<4
 boto3>=1.42.97,<2
+vercel-blob==0.5.0
 pytest>=8.0.0,<9

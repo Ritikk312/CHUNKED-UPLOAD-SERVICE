@@ -4,7 +4,8 @@ import mimetypes
 import os
 import random
 import time
-from flask import Flask, abort, jsonify, redirect, render_template, request, send_from_directory
+from flask import Flask, Response, abort, jsonify, redirect, render_template, request, send_from_directory
+from werkzeug.http import dump_options_header
 from app.session import UploadSession
 from app.storage import get_storage_backend
 
@@ -301,6 +302,15 @@ def download_file(upload_id):
     inline = request.args.get("inline") == "1" and _safe_inline_type(session.original_file_name)
     if session.storage.name == "s3":
         return redirect(session.storage.download_url(session.meta, inline=inline), 302)
+    if session.storage.name == "blob":
+        name = session.original_file_name
+        content_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        response = Response(session.storage.open_file(session.meta), mimetype=content_type,
+                            direct_passthrough=True)
+        response.headers["Content-Disposition"] = dump_options_header(
+            "inline" if inline else "attachment", {"filename": name})
+        response.headers["Content-Length"] = str(session.size)
+        return response
     path = session.merged_file_path
     if not path.exists():
         abort(404, description="Merged file not found on disk.")
