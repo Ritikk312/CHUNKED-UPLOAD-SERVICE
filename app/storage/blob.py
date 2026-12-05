@@ -8,6 +8,8 @@ import json
 import mimetypes
 import os
 import re
+import time
+import uuid
 from datetime import datetime, timezone
 from urllib.parse import quote
 
@@ -44,6 +46,16 @@ class VercelBlobStorage(StorageBackend):
     def _meta_path(self, upload_id):
         return self._path("sessions", f"{upload_id}.json")
 
+    def _meta_prefix(self, upload_id):
+        return self._path("sessions", upload_id, "")
+
+    def _write_meta(self, meta):
+        # Blob delivery can serve the previous body after an overwrite, even
+        # when the catalog has a new ETag. Give every metadata state its own URL.
+        path = self._meta_prefix(meta["uploadId"]) + f"{time.time_ns():020d}-{uuid.uuid4().hex}.json"
+        self.client.put_blob(path, json.dumps(meta).encode(), access="private",
+                             content_type="application/json")
+
     def _part_path(self, upload_id, index):
         return self._path("parts", upload_id, f"{index:08d}")
 
@@ -59,6 +71,11 @@ class VercelBlobStorage(StorageBackend):
 
     def _read(self, upload_id):
         from vercel.blob import BlobNotFoundError
+        versions = list(self.client.query_blobs(prefix=self._meta_prefix(upload_id)))
+        if versions:
+            latest = max(versions, key=lambda item: (item.uploaded_at, item.pathname))
+            return json.loads(self.client.get_blob(latest.url, access="private").body)
+        # Read sessions created before metadata versioning was introduced.
         try:
             result = self.client.get_blob(self._versioned_url(self._meta_path(upload_id)), access="private")
         except BlobNotFoundError:
@@ -67,8 +84,7 @@ class VercelBlobStorage(StorageBackend):
 
     def create(self, meta):
         meta["blobPath"] = self._file_path(meta)
-        self.client.put_blob(self._meta_path(meta["uploadId"]), json.dumps(meta).encode(),
-                             access="private", content_type="application/json")
+        self._write_meta(meta)
         return meta
 
     def get(self, upload_id):
@@ -80,8 +96,7 @@ class VercelBlobStorage(StorageBackend):
             return None
         change(meta)
         meta["updatedAt"] = _now()
-        self.client.put_blob(self._meta_path(upload_id), json.dumps(meta).encode(),
-                             access="private", content_type="application/json", allow_overwrite=True)
+        self._write_meta(meta)
         return meta
 
     def received(self, meta):
@@ -197,17 +212,21 @@ class VercelBlobStorage(StorageBackend):
         if not meta:
             return False
         paths = [item.pathname for item in self.client.query_blobs(prefix=self._path("parts", upload_id, ""))]
+        paths.extend(item.pathname for item in self.client.query_blobs(prefix=self._meta_prefix(upload_id)))
         paths.extend([meta["blobPath"], self._meta_path(upload_id)])
         self.client.delete_blob(paths)
         return True
 
     def list_all(self):
         rows = []
+        upload_ids = set()
         for item in self.client.query_blobs(prefix=self._path("sessions", "")):
-            name = item.pathname.rsplit("/", 1)[-1]
-            if not re.fullmatch(r"u_[0-9a-f]{32}\.json", name):
-                continue
-            meta = self.get(name[:-5])
+            relative = item.pathname.removeprefix(self._path("sessions", ""))
+            match = re.fullmatch(r"(u_[0-9a-f]{32})(?:\.json|/\d{20}-[0-9a-f]{32}\.json)", relative)
+            if match:
+                upload_ids.add(match.group(1))
+        for upload_id in upload_ids:
+            meta = self.get(upload_id)
             if meta:
                 meta["storageUsed"] = meta["size"] if meta.get("status") == "complete" else 0
                 rows.append(meta)

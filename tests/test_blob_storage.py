@@ -1,6 +1,7 @@
 """Exercise a complete upload through the durable Blob storage contract."""
 import hashlib
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
@@ -59,7 +60,9 @@ class FakeBlobAPI:
     def query_blobs(self, *, prefix):
         for path, (body, _) in list(self.items.items()):
             if path.startswith(prefix):
-                yield SimpleNamespace(pathname=path, size=len(body))
+                yield SimpleNamespace(pathname=path, size=len(body),
+                                      uploaded_at=datetime.fromtimestamp(int(self.items[path][1]), timezone.utc),
+                                      url=f"https://test.private.blob.vercel-storage.com/{path}")
 
     def multipart_upload_blob(self, path, *, access, **_):
         assert access == "private"
@@ -87,6 +90,8 @@ def test_blob_upload_resume_complete_and_delete():
     assert resumed.received == [0, 1]
     result = resumed.complete(digest)
     assert result == {"status": "complete", "sha256": digest}
+    assert len(list(api.query_blobs(prefix=backend._meta_prefix(session.upload_id)))) >= 3
+    assert backend.list_all()[0]["status"] == "complete"
     assert api.get_blob(resumed.meta["blobPath"], access="private").body == data
     assert backend.summary()["fileCount"] == 1
     assert backend.delete(session.upload_id)
