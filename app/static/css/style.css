@@ -771,6 +771,14 @@ a {
   margin-top:2px
 }
 
+.item-error {
+  color:var(--red);
+  font-size:11px;
+  line-height:1.4;
+  margin:9px 0 0;
+  overflow-wrap:anywhere
+}
+
 .item-progress {
   height:4px;
   background:var(--line);

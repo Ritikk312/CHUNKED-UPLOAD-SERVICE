@@ -103,3 +103,37 @@ test('session chaos profile and checksum rejection recover to a verified transfe
   await expect(page.locator('#share-card')).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('#queue-list')).toContainText('complete');
 });
+
+test('a saved upload with an invalid token starts a fresh session', async ({ page }) => {
+  await page.goto('/');
+  await attachSyntheticFile(page, 'stale-token.bin', 380 * 1024);
+  const originalId = await page.evaluate(async () => {
+    const item = window.App.queue.items[0];
+    await window.App.queue.prepare(item.id);
+    await item.uploader.hashPromise;
+    const records = JSON.parse(localStorage.getItem('up_uploads'));
+    const record = Object.values(records)[0];
+    record.uploadToken = 'invalid-old-token';
+    localStorage.setItem('up_uploads', JSON.stringify(records));
+    return record.uploadId;
+  });
+
+  await page.reload();
+  await attachSyntheticFile(page, 'stale-token.bin', 380 * 1024);
+  await page.locator('#start-all').click();
+  await expect(page.locator('#share-card')).toBeVisible({ timeout: 30_000 });
+  const newId = await page.evaluate(() => window.App.queue.items[0].uploader.uploadId);
+  expect(newId).not.toBe(originalId);
+});
+
+test('a failed transfer keeps its error visible in the queue', async ({ page }) => {
+  await page.route('**/api/uploads', route => route.fulfill({
+    status: 503,
+    contentType: 'application/json',
+    body: JSON.stringify({ error: 'Storage temporarily unavailable.' }),
+  }));
+  await page.goto('/');
+  await attachSyntheticFile(page, 'failed-transfer.bin', 189);
+  await page.locator('#start-all').click();
+  await expect(page.locator('#queue-list .item-error')).toHaveText('Storage temporarily unavailable.');
+});

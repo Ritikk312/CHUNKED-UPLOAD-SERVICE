@@ -397,6 +397,12 @@
         const track = document.createElement('div'); track.className = 'item-progress' + (state === 'complete' ? ' complete' : '');
         const fill = document.createElement('span'); fill.style.width = percent + '%'; track.appendChild(fill);
         main.append(title, sub, track);
+        if (state === 'failed' && item.error) {
+          const failure = document.createElement('p');
+          failure.className = 'item-error';
+          failure.textContent = item.error;
+          main.appendChild(failure);
+        }
         const controls = document.createElement('div'); controls.className = 'item-controls';
         if (['uploading', 'retrying', 'hashing'].includes(state)) controls.appendChild(this.itemButton('pause', 'Pause', () => this.queue.pause(item.id)));
         if (state === 'paused') controls.appendChild(this.itemButton('play', 'Resume', () => this.queue.resume(item.id)));
