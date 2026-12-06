@@ -270,12 +270,15 @@ class ChunkUploader {
             return;
           }
         } catch (error) {
-          if (error.status !== 404) throw error;
+          const expiredSavedSession = stored?.uploadId === resumeId &&
+            !stored.encryption?.enabled && [401, 403, 404].includes(error.status);
+          if (error.status !== 404 && !expiredSavedSession) throw error;
           if (stored?.encryption?.enabled) {
             throw new Error('Previous encrypted session no longer exists. Cancel this transfer and start a new one.');
           }
           this.uploadId = null;
           this.uploadToken = null;
+          if (expiredSavedSession) StorageService.removeUpload(this.fingerprint);
         }
       }
       if (!this.uploadId) {
