@@ -55,6 +55,12 @@ def test_upload_auth_integrity_share_and_cleanup(client, tmp_path):
 
     assert client.get(f"/api/files/{upload_id}").status_code == 403
     assert client.get(complete.get_json()["downloadUrl"]).data == content
+    updated = client.put(f"/api/uploads/{upload_id}/share", json={"expiresInSeconds": 3600},
+                         headers={"X-Upload-Token": item["uploadToken"]})
+    assert updated.status_code == 200
+    assert updated.get_json()["downloadUrl"] == complete.get_json()["downloadUrl"]
+    assert updated.get_json()["expiresAt"] is not None
+    assert client.get(updated.get_json()["downloadUrl"]).data == content
     share = client.post(f"/api/uploads/{upload_id}/share", json={"maxDownloads": 1, "expiresInSeconds": 3600},
                         headers={"X-Upload-Token": item["uploadToken"]})
     assert share.status_code == 200
