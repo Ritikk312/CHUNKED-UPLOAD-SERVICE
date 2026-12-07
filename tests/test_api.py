@@ -2,7 +2,7 @@
 import hashlib
 import os
 import pytest
-from app.server import app
+from app.server import app, LEGACY_PREVIEW_HOST, PUBLIC_ORIGIN
 from app.session import UploadSession
 
 
@@ -108,3 +108,14 @@ def test_admin_unconfigured_fails_closed(client, monkeypatch):
     monkeypatch.delenv("ADMIN_TOKEN")
     assert client.get("/api/admin/uploads", headers={"X-Role": "admin"}).status_code == 503
     assert client.get("/api/admin/auth", headers={"Authorization": "Bearer anything"}).status_code == 503
+
+
+def test_legacy_preview_opens_public_site_and_share_links(client):
+    preview = f"https://{LEGACY_PREVIEW_HOST}"
+    assert client.get("/", base_url=preview).location == PUBLIC_ORIGIN + "/"
+    assert client.get("/share/u_12345678?token=example", base_url=preview).location == (
+        PUBLIC_ORIGIN + "/share/u_12345678?token=example")
+    assert client.get("/api/files/u_12345678?token=example", base_url=preview).location == (
+        PUBLIC_ORIGIN + "/api/files/u_12345678?token=example")
+    assert client.get("/api/health", base_url=preview).status_code == 200
+    assert client.get("/", base_url=PUBLIC_ORIGIN).status_code == 200
