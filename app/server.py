@@ -11,6 +11,19 @@ from app.storage import get_storage_backend
 
 app = Flask(__name__, template_folder="templates", static_folder="static")
 
+LEGACY_PREVIEW_HOST = "chunked-upload-service-git-feat-relay-uploa-6e4c2b-team-payback.vercel.app"
+PUBLIC_ORIGIN = "https://chunked-upload-service.vercel.app"
+
+
+@app.before_request
+def redirect_legacy_preview():
+    """Keep upload history and new share links on the public app origin."""
+    if request.method not in ("GET", "HEAD") or request.host.split(":", 1)[0].lower() != LEGACY_PREVIEW_HOST:
+        return None
+    if request.path == "/" or request.path.startswith(("/share/", "/api/files/")):
+        return redirect(PUBLIC_ORIGIN + request.full_path.rstrip("?"), code=302)
+    return None
+
 
 def _api_error(message, status):
     return jsonify({"error": message}), status
