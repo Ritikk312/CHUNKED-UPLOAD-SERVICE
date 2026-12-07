@@ -219,6 +219,20 @@ def test_s3_deferred_worker_detects_wrong_whole_file_hash(monkeypatch):
     assert backend.data_key(session.meta) not in fake.objects
 
 
+def test_s3_scheduled_worker_verifies_pending_upload(monkeypatch):
+    from app.storage import verify as worker
+    monkeypatch.setenv("S3_VERIFY_MODE", "deferred")
+    backend = S3CompatibleStorage(client=FakeS3(), bucket="test")
+    monkeypatch.setattr(worker, "get_storage_backend", lambda: backend)
+    data = b"verified in the scheduled worker"
+    digest = hashlib.sha256(data).hexdigest()
+    session = UploadSession.create("scheduled.txt", len(data), len(data), 1, digest, storage=backend)
+    backend.save_chunk(session.meta, 0, data, digest)
+    assert session.complete()["status"] == "verifying"
+    assert worker.main(["--once"]) == 0
+    assert backend.get(session.upload_id)["status"] == "complete"
+
+
 def test_s3_api_direct_parts_deferred_verify_and_capability_download(monkeypatch):
     fake = FakeS3()
     backend = S3CompatibleStorage(client=fake, bucket="test")

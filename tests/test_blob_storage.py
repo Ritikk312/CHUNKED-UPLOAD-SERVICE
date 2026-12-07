@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from vercel.blob import BlobNotFoundError, BlobPreconditionFailedError
+from vercel.blob.errors import BlobError, BlobStoreSuspendedError
 
 from app.session import UploadSession
 from app.storage.blob import VercelBlobStorage
@@ -127,3 +128,39 @@ def test_flask_upload_share_download_with_blob(monkeypatch):
     disposition.encode("latin-1")
     assert "filename*=UTF-8''" in disposition
     assert "%E2%80%AF" in disposition
+
+
+def test_blob_quota_failure_returns_non_retryable_response(monkeypatch):
+    from app.server import app
+    api = FakeBlobAPI()
+    backend = VercelBlobStorage(client=api, prefix="test")
+    monkeypatch.setattr("app.session.get_storage_backend", lambda *args, **kwargs: backend)
+    monkeypatch.setattr("app.server.get_storage_backend", lambda *args, **kwargs: backend)
+    client = app.test_client()
+    data = b"a" * 8
+    created = client.post("/api/uploads", json={"fileName": "large.bin", "size": len(data),
+                                                "chunkSize": len(data), "totalChunks": 1})
+    assert created.status_code == 201
+    upload_id = created.json["uploadId"]
+    headers = {"X-Upload-Token": created.json["uploadToken"],
+               "X-Chunk-SHA256": hashlib.sha256(data).hexdigest()}
+    original_put = api.put_blob
+
+    def quota_put(path, body, **kwargs):
+        if "/parts/" in path:
+            raise BlobError("Vercel Blob: Storage quota exceeded for Hobby plan (1GB maximum)")
+        return original_put(path, body, **kwargs)
+
+    api.put_blob = quota_put
+    failed = client.put(f"/api/uploads/{upload_id}/chunks/0", data=data, headers=headers)
+    assert failed.status_code == 507
+    assert "plan limit" in failed.json["error"]
+    assert "Vercel Blob" not in failed.json["error"]
+
+    def suspended_put(*args, **kwargs):
+        raise BlobStoreSuspendedError("Vercel Blob: Store is suspended")
+
+    api.put_blob = suspended_put
+    failed_create = client.post("/api/uploads", json={"fileName": "next.bin", "size": 8,
+                                                      "chunkSize": 8, "totalChunks": 1})
+    assert failed_create.status_code == 507

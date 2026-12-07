@@ -8,6 +8,7 @@ from urllib.parse import quote
 from flask import Flask, Response, abort, jsonify, redirect, render_template, request, send_from_directory
 from werkzeug.http import dump_options_header
 from werkzeug.utils import secure_filename
+from vercel.blob.errors import BlobError, BlobStoreSuspendedError
 from app.session import UploadSession
 from app.storage import get_storage_backend
 
@@ -29,6 +30,16 @@ def redirect_legacy_preview():
 
 def _api_error(message, status):
     return jsonify({"error": message}), status
+
+
+@app.errorhandler(BlobError)
+def blob_storage_error(error):
+    # A suspended store cannot recover through HTTP retries. Keep provider
+    # details out of the response, but give the uploader an actionable status.
+    if isinstance(error, BlobStoreSuspendedError) or "quota exceeded" in str(error).lower():
+        return _api_error("Upload storage has reached its plan limit and is unavailable. Increase storage capacity or wait for the provider's usage reset.", 507)
+    app.logger.exception("Vercel Blob request failed", exc_info=error)
+    return _api_error("Upload storage is temporarily unavailable.", 503)
 
 
 @app.after_request
