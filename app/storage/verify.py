@@ -1,6 +1,7 @@
 """Long-lived verification and cleanup worker for direct S3 uploads.
 
-Use `python -m app.storage.verify --watch` alongside the Flask application.
+Use `python -m app.storage.verify --watch` alongside the Flask application,
+or `--once` from a scheduled job.
 For a one-off retry, pass an upload ID instead.
 """
 import os
@@ -40,8 +41,22 @@ def main(argv=None):
             if ttl > 0:
                 backend.gc_abandoned(ttl)
             time.sleep(interval)
+    if args == ["--once"]:
+        failed = 0
+        for meta in backend.list_all():
+            if meta.get("status") not in ("completing", "verifying"):
+                continue
+            try:
+                result = _run_one(backend, meta["uploadId"])
+                print(f"{meta['uploadId']}: {result['status']}", flush=True)
+                if result["status"] not in ("complete", "verifying"):
+                    failed += 1
+            except Exception as exc:
+                failed += 1
+                print(f"Verification retry for {meta['uploadId']}: {exc}", file=sys.stderr, flush=True)
+        return 1 if failed else 0
     if len(args) != 1:
-        raise SystemExit("Usage: python -m app.storage.verify --watch | <upload-id>")
+        raise SystemExit("Usage: python -m app.storage.verify --watch | --once | <upload-id>")
     result = _run_one(backend, args[0])
     print(result)
     return 0 if result["status"] == "complete" else 1

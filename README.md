@@ -60,6 +60,14 @@ The worker polls and leases pending sessions, recovers ambiguous multipart compl
 
 For Vercel Blob, create a private Blob store in the Vercel project and connect it to the Production and Preview environments. Vercel sets BLOB_READ_WRITE_TOKEN automatically; leave STORAGE_DRIVER unset or set it to blob. The browser sends proxy chunks of at most 4 MiB on Vercel. Files are assembled and verified in a function request, so large uploads may need S3 and its verification worker instead. Blob session metadata uses last-writer-wins updates; simultaneous share rotations or download-limit requests are not guaranteed to be serialized across functions.
 
+### Large uploads on a free storage allowance
+
+The Vercel Hobby Blob allowance has 1 GB-month storage and 2,000 advanced operations per month. A 2.1 GB upload with hundreds of chunks can exhaust it and suspend the store; retrying cannot finish that upload. The API returns HTTP 507 with a clear message when Blob reports quota exhaustion, and the browser stops retrying that response. A suspended store can also make existing shared files unavailable until its usage resets or the plan changes.
+
+Cloudflare R2 Standard has a 10 GB-month free storage allowance, but requires an R2 account/subscription and can bill for usage beyond the allowance. To use it for large files, create a private bucket, configure its CORS as above, and set `STORAGE_DRIVER=s3`, `S3_BUCKET`, `S3_ENDPOINT`, `S3_REGION=auto`, `S3_ADDRESSING_STYLE=path`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and `S3_VERIFY_MODE=deferred` in Vercel Production and Preview. The credentials must stay in service settings, never in this repository. Old files in Vercel Blob do not move automatically and remain in that store.
+
+Large R2 uploads require a verifier after multipart assembly. The included `.github/workflows/verify-r2.yml` can run it on a standard GitHub Actions runner in this public repository. Set repository variables `S3_BUCKET`, `S3_ENDPOINT`, `R2_VERIFY_ENABLED=true`, and repository secrets `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`. It checks pending uploads every 10 minutes and can also be started manually. GitHub can disable scheduled workflows after 60 days without repository activity; re-enable it if uploads remain in `verifying`. No R2 credentials are bundled with the code, so enabling the workflow before configuring storage will not make a live upload work.
+
 ## Security model
 
 A new session returns uploadId and a random uploadToken. Send X-Upload-Token for status, chunk upload, presign, completion, sharing, and chaos configuration. The browser keeps the token in local storage to resume the upload. The ID alone grants no access.

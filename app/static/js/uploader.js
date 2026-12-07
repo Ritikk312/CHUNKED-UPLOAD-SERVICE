@@ -461,7 +461,7 @@ class ChunkUploader {
       }
       if (!response.ok) {
         const error = await this._responseError(response, `Chunk ${index + 1} failed`);
-        if ([400, 401, 403, 404, 413].includes(error.status)) throw error;
+        if ([400, 401, 403, 404, 413, 507].includes(error.status)) throw error;
         this.chunkStates[index] = 'failed';
         this.emit('chunkUpdate', { states: this.chunkStates, currentIndex: index, status: response.status });
         return false;
@@ -482,7 +482,7 @@ class ChunkUploader {
       return true;
     } catch (error) {
       if (signal?.aborted || error.name === 'AbortError') return false;
-      if ([400, 401, 403, 404, 413].includes(error.status)) throw error;
+      if ([400, 401, 403, 404, 413, 507].includes(error.status)) throw error;
       this.chunkStates[index] = 'failed';
       this.emit('chunkUpdate', { states: this.chunkStates, currentIndex: index, error: error.message });
       return false;

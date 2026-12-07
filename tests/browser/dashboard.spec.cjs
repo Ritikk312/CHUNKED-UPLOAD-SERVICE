@@ -5,7 +5,7 @@ test('sidebar, page navigation, and mobile layout remain usable', async ({ page 
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expect(page.locator('#screen-upload h1')).toContainText('Upload without limits.');
+  await expect(page.locator('#screen-upload h1')).toContainText('Upload with confidence.');
   await page.locator('.main-nav [data-screen="about"]').click();
   await expect(page.locator('#screen-about')).toBeVisible();
   await page.locator('.main-nav [data-screen="my-uploads"]').click();

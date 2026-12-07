@@ -137,3 +137,20 @@ test('a failed transfer keeps its error visible in the queue', async ({ page }) 
   await page.locator('#start-all').click();
   await expect(page.locator('#queue-list .item-error')).toHaveText('Storage temporarily unavailable.');
 });
+
+test('storage quota failure stops chunk retries and explains the failure', async ({ page }) => {
+  let chunkRequests = 0;
+  await page.route('**/api/uploads/*/chunks/*', route => {
+    chunkRequests++;
+    return route.fulfill({
+      status: 507,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'Upload storage has reached its plan limit and is unavailable.' }),
+    });
+  });
+  await page.goto('/');
+  await attachSyntheticFile(page, 'quota-test.bin', 380 * 1024);
+  await page.locator('#start-all').click();
+  await expect(page.locator('#queue-list .item-error')).toContainText('plan limit');
+  expect(chunkRequests).toBe(1);
+});
