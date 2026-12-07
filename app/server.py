@@ -4,8 +4,10 @@ import mimetypes
 import os
 import random
 import time
+from urllib.parse import quote
 from flask import Flask, Response, abort, jsonify, redirect, render_template, request, send_from_directory
 from werkzeug.http import dump_options_header
+from werkzeug.utils import secure_filename
 from app.session import UploadSession
 from app.storage import get_storage_backend
 
@@ -239,7 +241,7 @@ def complete_upload(upload_id):
                     "message": "Upload complete · checksum verified ✓"}), 200
 
 
-@app.route("/api/uploads/<upload_id>/share", methods=["POST", "GET"])
+@app.route("/api/uploads/<upload_id>/share", methods=["POST", "PUT", "GET"])
 def manage_share(upload_id):
     session, error = _require_upload(upload_id)
     if error:
@@ -252,6 +254,8 @@ def manage_share(upload_id):
         return jsonify(session.share_info()), 200
     data = request.get_json(silent=True) or {}
     try:
+        if request.method == "PUT":
+            return jsonify(session.update_share_expiry(data.get("expiresInSeconds"))), 200
         return jsonify(session.create_share(data.get("expiresInSeconds"), data.get("maxDownloads"))), 200
     except ValueError as exc:
         return _api_error(str(exc), 400)
@@ -303,6 +307,14 @@ def _safe_inline_type(file_name):
     return guessed in _INLINE_TYPES or guessed in _INLINE_IMAGES or guessed.startswith(("audio/", "video/"))
 
 
+def _download_disposition(file_name, inline):
+    # WSGI headers must be Latin-1. Keep an ASCII fallback and encode the
+    # original Unicode name with RFC 5987 so browsers can show it correctly.
+    fallback = secure_filename(file_name) or "download"
+    kind = "inline" if inline else "attachment"
+    return dump_options_header(kind, {"filename": fallback}) + "; filename*=UTF-8''" + quote(file_name, safe="")
+
+
 @app.route("/api/files/<upload_id>", methods=["GET"])
 def download_file(upload_id):
     session = UploadSession.get(upload_id)
@@ -320,8 +332,7 @@ def download_file(upload_id):
         content_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
         response = Response(session.storage.open_file(session.meta), mimetype=content_type,
                             direct_passthrough=True)
-        response.headers["Content-Disposition"] = dump_options_header(
-            "inline" if inline else "attachment", {"filename": name})
+        response.headers["Content-Disposition"] = _download_disposition(name, inline)
         response.headers["Content-Length"] = str(session.size)
         return response
     path = session.merged_file_path

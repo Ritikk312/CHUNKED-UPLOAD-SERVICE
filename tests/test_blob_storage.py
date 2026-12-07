@@ -107,7 +107,7 @@ def test_flask_upload_share_download_with_blob(monkeypatch):
     digest = hashlib.sha256(data).hexdigest()
     client = app.test_client()
     assert client.get("/api/health").json["storageMode"] == "blob"
-    created = client.post("/api/uploads", json={"fileName": "note.txt", "size": len(data),
+    created = client.post("/api/uploads", json={"fileName": "Screenshot 2026-11-24 at 6.18.30\u202fPM.png", "size": len(data),
                                                 "chunkSize": len(data), "totalChunks": 1,
                                                 "fileSha256": digest})
     assert created.status_code == 201
@@ -123,3 +123,7 @@ def test_flask_upload_share_download_with_blob(monkeypatch):
     downloaded = client.get(finished.json["downloadUrl"])
     assert downloaded.status_code == 200
     assert downloaded.data == data
+    disposition = downloaded.headers["Content-Disposition"]
+    disposition.encode("latin-1")
+    assert "filename*=UTF-8''" in disposition
+    assert "%E2%80%AF" in disposition

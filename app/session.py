@@ -237,6 +237,19 @@ class UploadSession:
         self.meta = self.storage.mutate(self.upload_id, change)
         return self.share_info()
 
+    def update_share_expiry(self, expires_in_seconds=None):
+        if self.status != "complete":
+            raise ValueError("Upload must be complete before sharing.")
+        if expires_in_seconds is not None and (isinstance(expires_in_seconds, bool) or not isinstance(expires_in_seconds, int) or expires_in_seconds < 60 or expires_in_seconds > 365 * 86400):
+            raise ValueError("expiresInSeconds must be between 60 and 31,536,000.")
+        expiry = (datetime.now(timezone.utc) + timedelta(seconds=expires_in_seconds)).isoformat() if expires_in_seconds else None
+        def change(current):
+            if current.get("status") != "complete" or not current.get("share"):
+                raise ValueError("Upload must be complete before sharing.")
+            current["share"]["expiresAt"] = expiry
+        self.meta = self.storage.mutate(self.upload_id, change)
+        return self.share_info()
+
     def ensure_share(self):
         if self.meta.get("share"):
             return self.share_info()

@@ -354,7 +354,6 @@
       byId('clear-events').addEventListener('click', () => { this.eventLog = []; this.renderProtocol(); });
       byId('copy-share-link').addEventListener('click', () => this.copyShareLink());
       byId('refresh-share-link').addEventListener('click', () => this.refreshShareLink());
-      byId('share-expiry').addEventListener('change', () => this.refreshShareLink());
       byId('admin-auth-button').addEventListener('click', () => this.adminAuthed ? this.signOutAdmin() : this.openAdminDialog());
       byId('admin-guard-button').addEventListener('click', () => this.openAdminDialog());
       byId('admin-refresh').addEventListener('click', () => this.loadAdminUploads());
@@ -650,7 +649,7 @@
       const seconds = Number(byId('share-expiry').value);
       try {
         const res = await fetch(apiBase() + '/api/uploads/' + encodeURIComponent(item.uploader.uploadId) + '/share', {
-          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Upload-Token': token },
+          method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Upload-Token': token },
           body: JSON.stringify({ expiresInSeconds: seconds || null })
         });
         const data = await res.json().catch(() => ({}));
@@ -665,7 +664,15 @@
         const url = next.href;
         byId('share-link').value = url;
         byId('download-file').href = url;
-        this.shareData = Object.assign({}, this.shareData, data);
+        item.downloadUrl = url;
+        item.uploader.downloadUrl = url;
+        if (window.StorageService) {
+          StorageService.saveUpload(StorageService.getFileFingerprint(item.file), {
+            downloadUrl: url, shareToken: data.shareToken
+          });
+          this.renderHistory();
+        }
+        this.shareData = Object.assign({}, this.shareData, data, { downloadUrl: url });
         this.renderPreview(item, url);
         this.renderQr(url);
         this.toast('Share link updated', 'success');
